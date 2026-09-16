@@ -5,17 +5,36 @@ import (
 	"fmt"
 
 	"github.com/hachigan/hachigan/internal/domain"
+	"github.com/hachigan/hachigan/internal/observability"
 	"github.com/hachigan/hachigan/internal/providers/kubernetes"
 )
 
 type Orchestrator struct {
 	provider kubernetes.Provider
+	obs      observability.Service
 }
 
-func New(provider kubernetes.Provider) Orchestrator {
-	return Orchestrator{provider: provider}
+// New is the constructor for Orchestrator.
+// Inputs:
+//   - provider: the Kubernetes provider client wrapper
+//
+// Outputs:
+//   - Orchestrator: the initialized orchestrator object
+func New(provider kubernetes.Provider, services ...observability.Service) Orchestrator {
+	var obs observability.Service
+	if len(services) > 0 {
+		obs = services[0]
+	}
+	return Orchestrator{provider: provider, obs: obs}
 }
 
+// Overview retrieves cluster status summary and lists unhealthy workloads.
+// Inputs:
+//   - ctx: context for cancellation/timeouts
+//
+// Outputs:
+//   - OverviewView: details including resource counts and unhealthy workloads
+//   - error: any error from snapshot retrieval
 func (o Orchestrator) Overview(ctx context.Context) (OverviewView, error) {
 	snapshot, err := o.provider.Snapshot(ctx)
 	if err != nil {
@@ -24,6 +43,13 @@ func (o Orchestrator) Overview(ctx context.Context) (OverviewView, error) {
 	return OverviewView{Summary: snapshot.Summary, ProblematicWorkloads: problematicWorkloads(snapshot.Workloads)}, nil
 }
 
+// Applications retrieves all logical application boundaries.
+// Inputs:
+//   - ctx: context for cancellation/timeouts
+//
+// Outputs:
+//   - ApplicationsView: list of applications
+//   - error: any error from application querying
 func (o Orchestrator) Applications(ctx context.Context) (ApplicationsView, error) {
 	apps, err := o.provider.Applications(ctx)
 	if err != nil {
@@ -32,6 +58,15 @@ func (o Orchestrator) Applications(ctx context.Context) (ApplicationsView, error
 	return ApplicationsView{Applications: apps}, nil
 }
 
+// ApplicationDetail retrieves detailed resource connections for a specific application.
+// Inputs:
+//   - ctx: context for cancellation/timeouts
+//   - namespace: target namespace of the application
+//   - name: target name of the application
+//
+// Outputs:
+//   - ApplicationDetailView: matching app metadata and its filtered workloads and services
+//   - error: if the app is not found or querying fails
 func (o Orchestrator) ApplicationDetail(ctx context.Context, namespace, name string) (ApplicationDetailView, error) {
 	apps, err := o.provider.Applications(ctx)
 	if err != nil {
@@ -49,15 +84,23 @@ func (o Orchestrator) ApplicationDetail(ctx context.Context, namespace, name str
 	for _, app := range apps {
 		if app.Namespace == namespace && app.Name == name {
 			return ApplicationDetailView{
-				Application: app,
-				Workloads:   filterWorkloads(workloads, app.Workloads),
-				Services:    filterServices(services, app.Services),
+				Application:   app,
+				Workloads:     filterWorkloads(workloads, app.Workloads),
+				Services:      filterServices(services, app.Services),
+				Observability: o.obs.ApplicationSnapshot(ctx, app),
 			}, nil
 		}
 	}
 	return ApplicationDetailView{}, fmt.Errorf("application %s/%s not found", namespace, name)
 }
 
+// ClusterInventory fetches all namespaces, workloads, and services.
+// Inputs:
+//   - ctx: context for cancellation/timeouts
+//
+// Outputs:
+//   - ClusterInventoryView: struct containing the inventory lists
+//   - error: any error from snapshot retrieval
 func (o Orchestrator) ClusterInventory(ctx context.Context) (ClusterInventoryView, error) {
 	snapshot, err := o.provider.Snapshot(ctx)
 	if err != nil {
@@ -66,17 +109,40 @@ func (o Orchestrator) ClusterInventory(ctx context.Context) (ClusterInventoryVie
 	return ClusterInventoryView{Namespaces: snapshot.Namespaces, Workloads: snapshot.Workloads, Services: snapshot.Services}, nil
 }
 
-func (o Orchestrator) Dashboard(ctx context.Context) (OverviewView, ApplicationsView, ClusterInventoryView, error) {
+// Dashboard fetches overview, applications list, and cluster inventories concurrently.
+// Inputs:
+//   - ctx: context for cancellation/timeouts
+//
+// Outputs:
+//   - OverviewView: summary and unhealthy workloads
+//   - ApplicationsView: list of applications
+//   - ClusterInventoryView: full inventory listing
+//   - error: any error from snapshot retrieval
+func (o Orchestrator) Dashboard(ctx context.Context) (OverviewView, ApplicationsView, ClusterInventoryView, ObservabilityView, error) {
 	snapshot, err := o.provider.Snapshot(ctx)
 	if err != nil {
-		return OverviewView{}, ApplicationsView{}, ClusterInventoryView{}, err
+		return OverviewView{}, ApplicationsView{}, ClusterInventoryView{}, ObservabilityView{}, err
 	}
 	overview := OverviewView{Summary: snapshot.Summary, ProblematicWorkloads: problematicWorkloads(snapshot.Workloads)}
 	apps := ApplicationsView{Applications: snapshot.Apps}
 	cluster := ClusterInventoryView{Namespaces: snapshot.Namespaces, Workloads: snapshot.Workloads, Services: snapshot.Services}
-	return overview, apps, cluster, nil
+	return overview, apps, cluster, o.ObservabilityFromApps(ctx, snapshot.Apps), nil
 }
 
+func (o Orchestrator) ObservabilityFromApps(ctx context.Context, apps []domain.Application) ObservabilityView {
+	view := ObservabilityView{Applications: make([]ApplicationObservability, 0, len(apps))}
+	for _, app := range apps {
+		view.Applications = append(view.Applications, ApplicationObservability{Application: app, Snapshot: o.obs.ApplicationSnapshot(ctx, app)})
+	}
+	return view
+}
+
+// problematicWorkloads filters out up to 5 unhealthy workloads.
+// Inputs:
+//   - workloads: slice of all workloads
+//
+// Outputs:
+//   - []domain.Workload: up to 5 warning or critical workloads
 func problematicWorkloads(workloads []domain.Workload) []domain.Workload {
 	problematic := make([]domain.Workload, 0)
 	for _, workload := range workloads {
@@ -90,6 +156,13 @@ func problematicWorkloads(workloads []domain.Workload) []domain.Workload {
 	return problematic
 }
 
+// filterWorkloads filters workloads matching references.
+// Inputs:
+//   - all: slice of all workloads in the cluster
+//   - refs: workload references associated with an application
+//
+// Outputs:
+//   - []domain.Workload: workloads that match the references
 func filterWorkloads(all []domain.Workload, refs []domain.WorkloadRef) []domain.Workload {
 	wanted := map[string]struct{}{}
 	for _, ref := range refs {
@@ -104,6 +177,13 @@ func filterWorkloads(all []domain.Workload, refs []domain.WorkloadRef) []domain.
 	return out
 }
 
+// filterServices filters services matching references.
+// Inputs:
+//   - all: slice of all services in the cluster
+//   - refs: service references associated with an application
+//
+// Outputs:
+//   - []domain.Service: services that match the references
 func filterServices(all []domain.Service, refs []domain.ServiceRef) []domain.Service {
 	wanted := map[string]struct{}{}
 	for _, ref := range refs {

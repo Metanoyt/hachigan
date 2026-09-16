@@ -15,6 +15,9 @@ import (
 	"github.com/hachigan/hachigan/internal/config"
 )
 
+// main is the entry point of the Hachigan CLI application.
+// It parses command-line flags, loads the configuration, initializes
+// the TUI model, and runs the Bubble Tea program.
 func main() {
 	klog.SetLogger(logr.Discard())
 	klog.SetOutput(io.Discard)

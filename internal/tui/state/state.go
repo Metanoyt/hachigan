@@ -7,4 +7,5 @@ const (
 	ScreenApplications
 	ScreenApplicationDetail
 	ScreenCluster
+	ScreenObservability
 )

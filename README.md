@@ -1,30 +1,45 @@
 # Hachigan
 
-Hachigan is a Go + Bubble Tea terminal application that acts as a local Kubernetes platform console.
+Hachigan is a Go + Bubble Tea terminal console for browsing a local Kubernetes platform. The current app focuses on Kubernetes inventory and application shape: cluster overview, logical applications, application detail, and namespace/workload/service inventory.
 
 Currently the project is a foundation release. It opens a TUI against the current kubeconfig context, derives basic applications from Kubernetes objects, and lets you browse cluster overview, applications, application details, and cluster inventory.
 
 ## What it Implements
 
-- Layered architecture across TUI, domain, orchestrator, config, and providers
-- Bubble Tea TUI shell with overview, applications, application detail, and cluster screens
+## Current Scope
+
+- Bubble Tea TUI with overview, applications, application detail, and cluster inventory screens
 - YAML config loading for kubeconfig override, refresh interval, and namespace filtering
 - Kubernetes provider using client-go
 - Normalized domain models for cluster summaries, applications, workloads, services, and health
-- Simple readiness-based health heuristics
-- Local k3d bootstrap scaffolding
+- Workload coverage for Deployments, StatefulSets, and DaemonSets
+- Application grouping by `app.kubernetes.io/name`, then `app`, then object name fallback
+- Readiness-based health derivation and app health aggregation
+- Local k3d bootstrap with demo workloads and services
 
-## Deferred
+## What P1.5 Improved
 
-Prometheus, Loki, Grafana, ArgoCD, Istio, Helm operations, traces, port-forwarding, rollout actions, and other advanced operations are intentionally deferred. Placeholder provider directories and planning notes are included for later phases.
+- Centralized Kubernetes-to-domain mapping inside `internal/providers/kubernetes`
+- Kept raw Kubernetes API types out of TUI and orchestrator code
+- Made workload health rules consistent across supported workload kinds
+- Strengthened app grouping so workloads and services follow the same label precedence
+- Improved refresh behavior so existing data remains visible when a refresh fails
+- Added focused unit tests for health, grouping, workload mapping, and orchestrator transformations
+- Expanded local demo manifests to include Deployment, StatefulSet, DaemonSet, and Services
 
 ## Quickstart
 
-Create a local k3d cluster:
+Prerequisites: Go, kubectl, and k3d.
+
+Create a local k3d cluster and apply demo resources:
 
 ```sh
 make local-cluster-up
-kubectl config use-context k3d-hachigan
+```
+
+Run Hachigan against the active kubeconfig context:
+
+```sh
 make run
 ```
 
@@ -48,6 +63,18 @@ namespaces:
 go run ./cmd/hachigan --config hachigan.yaml
 ```
 
+Reapply the sample resources after editing them:
+
+```sh
+make local-sample-apply
+```
+
+Tear down the local cluster:
+
+```sh
+make local-cluster-down
+```
+
 ## Navigation
 
 - `1`: overview
@@ -59,10 +86,14 @@ go run ./cmd/hachigan --config hachigan.yaml
 - `r`: refresh
 - `q`: quit
 
-## Roadmap
+## Deferred to P2+
 
-- P2: observability with Prometheus, Loki, and Grafana
-- P3: richer operational actions with careful safety flows
-- P4: GitOps and ArgoCD integration
-- P5: Istio and traffic views
+Prometheus, Loki, Grafana, ArgoCD, Istio, Helm operations, traces, port-forwarding, rollout actions, and richer platform operations are intentionally deferred. Placeholder provider directories and planning notes remain in the repo so those integrations have a clear future home without entering the P1.5 scope.
 
+## Test
+
+```sh
+make test
+```
+
+The Makefile points Go at a repo-local `.gocache`, which keeps local and sandboxed test runs reproducible.

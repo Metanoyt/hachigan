@@ -72,12 +72,15 @@ func AggregateHealth(statuses ...HealthStatus) HealthStatus {
 	}
 	hasWarning := false
 	hasUnknown := false
+	hasOK := false
 	for _, status := range statuses {
 		switch status {
 		case HealthCritical:
 			return HealthCritical
 		case HealthWarning:
 			hasWarning = true
+		case HealthOK:
+			hasOK = true
 		case HealthUnknown:
 			hasUnknown = true
 		}
@@ -85,7 +88,7 @@ func AggregateHealth(statuses ...HealthStatus) HealthStatus {
 	if hasWarning {
 		return HealthWarning
 	}
-	if hasUnknown {
+	if hasUnknown && !hasOK {
 		return HealthUnknown
 	}
 	return HealthOK
