@@ -2,7 +2,10 @@ package orchestrator
 
 import (
 	"context"
+	"fmt"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/hachigan/hachigan/internal/domain"
 	"github.com/hachigan/hachigan/internal/gitops"
@@ -103,5 +106,56 @@ func TestApplicationDetailIncludesGitOpsSnapshotWhenConfigured(t *testing.T) {
 	}
 	if len(view.GitOps.Applications) != 1 || view.GitOps.Applications[0].Name != "api" {
 		t.Fatalf("gitops=%#v", view.GitOps)
+	}
+}
+
+type concurrentMetricsProvider struct {
+	active atomic.Int32
+	max    atomic.Int32
+	calls  atomic.Int32
+}
+
+func (p *concurrentMetricsProvider) ApplicationMetrics(context.Context, observability.ApplicationRequest) ([]observability.MetricValue, string, error) {
+	active := p.active.Add(1)
+	defer p.active.Add(-1)
+	p.calls.Add(1)
+	for current := p.max.Load(); active > current; current = p.max.Load() {
+		if p.max.CompareAndSwap(current, active) {
+			break
+		}
+	}
+	time.Sleep(5 * time.Millisecond)
+	return nil, "test", nil
+}
+
+func TestDashboardInventorySkipsTelemetryAndObservabilityIsBounded(t *testing.T) {
+	metrics := &concurrentMetricsProvider{}
+	service := observability.NewService(metrics, nil, time.Minute)
+	orch := New(fakeProvider{}, service)
+	if _, _, _, err := orch.DashboardInventory(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := metrics.calls.Load(); got != 0 {
+		t.Fatalf("DashboardInventory made %d telemetry calls, want 0", got)
+	}
+
+	apps := make([]domain.Application, 32)
+	for i := range apps {
+		apps[i] = domain.Application{Name: fmt.Sprintf("app-%02d", i), Namespace: "demo"}
+	}
+	view := orch.ObservabilityFromApps(context.Background(), apps)
+	if len(view.Applications) != len(apps) {
+		t.Fatalf("got %d observability rows, want %d", len(view.Applications), len(apps))
+	}
+	for i, row := range view.Applications {
+		if row.Application.Name != apps[i].Name {
+			t.Fatalf("row %d is %q, want %q", i, row.Application.Name, apps[i].Name)
+		}
+	}
+	if got := metrics.calls.Load(); got != int32(len(apps)) {
+		t.Fatalf("got %d telemetry calls, want %d", got, len(apps))
+	}
+	if got := metrics.max.Load(); got < 2 || got > 8 {
+		t.Fatalf("observability concurrency peaked at %d, want between 2 and 8", got)
 	}
 }

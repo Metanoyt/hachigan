@@ -326,7 +326,7 @@ func (m Manager) upgrade(ctx context.Context, profile profiles.Definition, compo
 		"--repo", component.Repository,
 		"--version", component.Version,
 		"--namespace", profile.Spec.Namespace,
-		"--wait", "--timeout", "5m", "--reset-values", "--atomic",
+		"--wait", "--timeout", "5m", "--reset-values", "--rollback-on-failure",
 		"--labels", managedLabel + "=true," + profileLabel + "=" + profile.Metadata.Name,
 		"--values", file.Name(),
 	}

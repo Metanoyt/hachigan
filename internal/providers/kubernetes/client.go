@@ -2,12 +2,15 @@ package kubernetes
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
+	"sync"
 
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/dynamic"
@@ -23,6 +26,17 @@ type Client struct {
 	dynamic     dynamic.Interface
 	contextName string
 	namespaces  map[string]struct{}
+}
+
+const snapshotNamespaceConcurrency = 8
+
+type namespaceInventory struct {
+	index        int
+	deployments  []appsv1.Deployment
+	statefulSets []appsv1.StatefulSet
+	daemonSets   []appsv1.DaemonSet
+	services     []corev1.Service
+	err          error
 }
 
 // ContextName returns the kubeconfig context selected when the client was created.
@@ -104,18 +118,11 @@ func (c *Client) Snapshot(ctx context.Context) (Snapshot, error) {
 	if err != nil {
 		return Snapshot{}, err
 	}
-	workloads, err := c.workloadsForNamespaces(ctx, namespaces)
+	inventories, err := c.snapshotNamespaces(ctx, namespaces)
 	if err != nil {
 		return Snapshot{}, err
 	}
-	services, err := c.servicesForNamespaces(ctx, namespaces)
-	if err != nil {
-		return Snapshot{}, err
-	}
-	apps, err := c.applicationsForNamespaces(ctx, namespaces)
-	if err != nil {
-		return Snapshot{}, err
-	}
+	workloads, services, apps := mapSnapshotResources(inventories)
 	return Snapshot{
 		Summary: domain.ClusterSummary{
 			ContextName:    c.contextName,
@@ -128,6 +135,164 @@ func (c *Client) Snapshot(ctx context.Context) (Snapshot, error) {
 		Services:   services,
 		Apps:       apps,
 	}, nil
+}
+
+func (c *Client) snapshotNamespaces(ctx context.Context, namespaces []string) ([]namespaceInventory, error) {
+	if len(namespaces) == 0 {
+		return nil, nil
+	}
+	workCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	workers := min(snapshotNamespaceConcurrency, len(namespaces))
+	jobs := make(chan int, len(namespaces))
+	results := make(chan namespaceInventory, len(namespaces))
+	for i := range namespaces {
+		jobs <- i
+	}
+	close(jobs)
+
+	var wg sync.WaitGroup
+	for range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				select {
+				case <-workCtx.Done():
+					return
+				case index, ok := <-jobs:
+					if !ok {
+						return
+					}
+					inventory := c.inventoryForNamespace(workCtx, index, namespaces[index])
+					results <- inventory
+					if inventory.err != nil {
+						cancel()
+						return
+					}
+				}
+			}
+		}()
+	}
+	go func() {
+		wg.Wait()
+		close(results)
+	}()
+
+	inventories := make([]namespaceInventory, len(namespaces))
+	for inventory := range results {
+		inventories[inventory.index] = inventory
+	}
+	for _, inventory := range inventories {
+		if inventory.err != nil && !errors.Is(inventory.err, context.Canceled) {
+			return nil, inventory.err
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	for _, inventory := range inventories {
+		if inventory.err != nil {
+			return nil, inventory.err
+		}
+	}
+	return inventories, nil
+}
+
+func (c *Client) inventoryForNamespace(ctx context.Context, index int, namespace string) namespaceInventory {
+	inventory := namespaceInventory{index: index}
+	errs := make(chan error, 4)
+	var wg sync.WaitGroup
+	wg.Add(4)
+	go func() {
+		defer wg.Done()
+		list, err := c.clientset.AppsV1().Deployments(namespace).List(ctx, metav1.ListOptions{})
+		if err != nil {
+			errs <- fmt.Errorf("list deployments in %s: %w", namespace, err)
+			return
+		}
+		inventory.deployments = list.Items
+	}()
+	go func() {
+		defer wg.Done()
+		list, err := c.clientset.AppsV1().StatefulSets(namespace).List(ctx, metav1.ListOptions{})
+		if err != nil {
+			errs <- fmt.Errorf("list statefulsets in %s: %w", namespace, err)
+			return
+		}
+		inventory.statefulSets = list.Items
+	}()
+	go func() {
+		defer wg.Done()
+		list, err := c.clientset.AppsV1().DaemonSets(namespace).List(ctx, metav1.ListOptions{})
+		if err != nil {
+			errs <- fmt.Errorf("list daemonsets in %s: %w", namespace, err)
+			return
+		}
+		inventory.daemonSets = list.Items
+	}()
+	go func() {
+		defer wg.Done()
+		list, err := c.clientset.CoreV1().Services(namespace).List(ctx, metav1.ListOptions{})
+		if err != nil {
+			errs <- fmt.Errorf("list services in %s: %w", namespace, err)
+			return
+		}
+		inventory.services = list.Items
+	}()
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if inventory.err == nil {
+			inventory.err = err
+		}
+	}
+	return inventory
+}
+
+func mapSnapshotResources(inventories []namespaceInventory) ([]domain.Workload, []domain.Service, []domain.Application) {
+	workloads := make([]domain.Workload, 0)
+	services := make([]domain.Service, 0)
+	grouped := make(map[string]*domain.Application)
+	for _, inventory := range inventories {
+		for _, item := range inventory.deployments {
+			mapped := mapDeployment(item)
+			workloads = append(workloads, mapped.workload)
+			addWorkloadToApp(grouped, mapped)
+		}
+		for _, item := range inventory.statefulSets {
+			mapped := mapStatefulSet(item)
+			workloads = append(workloads, mapped.workload)
+			addWorkloadToApp(grouped, mapped)
+		}
+		for _, item := range inventory.daemonSets {
+			mapped := mapDaemonSet(item)
+			workloads = append(workloads, mapped.workload)
+			addWorkloadToApp(grouped, mapped)
+		}
+		for _, item := range inventory.services {
+			mapped := mapService(item)
+			services = append(services, mapped.service)
+			addServiceToApp(grouped, mapped)
+		}
+	}
+
+	apps := make([]domain.Application, 0, len(grouped))
+	for _, app := range grouped {
+		if len(app.Workloads) == 0 {
+			app.Health = domain.HealthUnknown
+		}
+		apps = append(apps, *app)
+	}
+	sort.Slice(workloads, func(i, j int) bool {
+		return workloads[i].Namespace+"/"+workloads[i].Name < workloads[j].Namespace+"/"+workloads[j].Name
+	})
+	sort.Slice(services, func(i, j int) bool {
+		return services[i].Namespace+"/"+services[i].Name < services[j].Namespace+"/"+services[j].Name
+	})
+	sort.Slice(apps, func(i, j int) bool { return apps[i].Namespace+"/"+apps[i].Name < apps[j].Namespace+"/"+apps[j].Name })
+	return workloads, services, apps
 }
 
 // Namespaces lists namespace names, filtered by the namespace configuration.

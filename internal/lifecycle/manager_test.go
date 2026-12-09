@@ -111,7 +111,7 @@ func TestCheckUpgradeRequiresManagedReleaseAndRunsDiff(t *testing.T) {
 	}
 }
 
-func TestUpgradeUsesAtomicHelmChange(t *testing.T) {
+func TestUpgradeUsesRollbackOnFailure(t *testing.T) {
 	profile, components := localComponents(t, false)
 	call := 0
 	runner := runnerFunc(func(_ context.Context, _ string, args ...string) (string, error) {
@@ -119,8 +119,8 @@ func TestUpgradeUsesAtomicHelmChange(t *testing.T) {
 		if call == 1 {
 			return `[{"name":"hachigan-prometheus","namespace":"hachigan-observability","labels":{"hachigan.dev/managed":"true","hachigan.dev/profile":"local-dev"}}]`, nil
 		}
-		if !strings.Contains(strings.Join(args, " "), "--atomic") {
-			t.Fatal("upgrade missing atomic rollback behavior")
+		if !strings.Contains(strings.Join(args, " "), "--rollback-on-failure") {
+			t.Fatal("upgrade missing Helm rollback-on-failure behavior")
 		}
 		return "upgraded", nil
 	})

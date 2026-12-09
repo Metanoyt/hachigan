@@ -3,6 +3,7 @@ package orchestrator
 import (
 	"context"
 	"fmt"
+	"sync"
 
 	"github.com/hachigan/hachigan/internal/domain"
 	"github.com/hachigan/hachigan/internal/gitops"
@@ -133,21 +134,52 @@ func (o Orchestrator) ClusterInventory(ctx context.Context) (ClusterInventoryVie
 //   - ClusterInventoryView: full inventory listing
 //   - error: any error from snapshot retrieval
 func (o Orchestrator) Dashboard(ctx context.Context) (OverviewView, ApplicationsView, ClusterInventoryView, ObservabilityView, error) {
-	snapshot, err := o.provider.Snapshot(ctx)
+	overview, apps, cluster, err := o.DashboardInventory(ctx)
 	if err != nil {
 		return OverviewView{}, ApplicationsView{}, ClusterInventoryView{}, ObservabilityView{}, err
+	}
+	return overview, apps, cluster, o.ObservabilityFromApps(ctx, apps.Applications), nil
+}
+
+// DashboardInventory loads the Kubernetes data needed by the Overview,
+// Applications, and Cluster screens without waiting for optional telemetry
+// providers. The UI loads observability only when that screen is requested.
+func (o Orchestrator) DashboardInventory(ctx context.Context) (OverviewView, ApplicationsView, ClusterInventoryView, error) {
+	snapshot, err := o.provider.Snapshot(ctx)
+	if err != nil {
+		return OverviewView{}, ApplicationsView{}, ClusterInventoryView{}, err
 	}
 	overview := OverviewView{Summary: snapshot.Summary, ProblematicWorkloads: problematicWorkloads(snapshot.Workloads)}
 	apps := ApplicationsView{Applications: snapshot.Apps}
 	cluster := ClusterInventoryView{Namespaces: snapshot.Namespaces, Workloads: snapshot.Workloads, Services: snapshot.Services}
-	return overview, apps, cluster, o.ObservabilityFromApps(ctx, snapshot.Apps), nil
+	return overview, apps, cluster, nil
 }
 
 func (o Orchestrator) ObservabilityFromApps(ctx context.Context, apps []domain.Application) ObservabilityView {
 	view := ObservabilityView{Applications: make([]ApplicationObservability, 0, len(apps))}
-	for _, app := range apps {
-		view.Applications = append(view.Applications, ApplicationObservability{Application: app, Snapshot: o.obs.ApplicationSnapshot(ctx, app)})
+	if len(apps) == 0 {
+		return view
 	}
+	const workers = 8
+	jobs := make(chan int)
+	results := make([]ApplicationObservability, len(apps))
+	var wg sync.WaitGroup
+	for range min(workers, len(apps)) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for index := range jobs {
+				app := apps[index]
+				results[index] = ApplicationObservability{Application: app, Snapshot: o.obs.ApplicationSnapshot(ctx, app)}
+			}
+		}()
+	}
+	for index := range apps {
+		jobs <- index
+	}
+	close(jobs)
+	wg.Wait()
+	view.Applications = results
 	return view
 }
 

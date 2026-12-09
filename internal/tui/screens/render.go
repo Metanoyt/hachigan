@@ -325,6 +325,10 @@ func Observability(view orchestrator.ObservabilityView) string {
 	return b.String()
 }
 
+func ObservabilityLoading() string {
+	return Header("Observability") + "Loading observability data...\n"
+}
+
 func firstNonEmpty(values ...string) string {
 	for _, value := range values {
 		if value != "" {

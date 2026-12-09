@@ -104,3 +104,5 @@ make test
 ```
 
 The Makefile points Go at a repo-local `.gocache`, which keeps local and sandboxed test runs reproducible. `make local-smoke` checks Docker, the target context, and Helm Diff before tests, then runs compact read-only CLI checks. It does not perform live acceptance actions.
+
+Measure the local Kubernetes inventory path with `make local-benchmark`. It builds once, checks that `k3d-hachigan` is ready, then reports warm process timings for `--status`. See the [performance review](docs/performance-review.md) for measured results, tradeoffs, and remaining hotspots.

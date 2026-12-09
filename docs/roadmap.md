@@ -32,7 +32,7 @@ These are acceptance checks for the existing product, not promises of new featur
 3. **Check Grafana links:** open the generated dashboard and Explore URLs; confirm namespace, app, and time range arrive in useful filtered views. Follow one demo trace link if Grafana/Tempo are enabled.
 4. **Recheck the local profile:** render the pinned charts, record resource use, validate retention/resource presets, and exercise an upgrade diff and rollback on k3d.
 
-The automated test suite and read-only CLI smoke sequence pass. Docker access and the `k3d-hachigan` context are now available and both nodes are Ready. Live checks remain open until the signed Helm Diff plugin is installed and the acceptance checklist is executed. Do not describe the profile as validated for shared environments until those cluster checks pass.
+The automated test suite and read-only CLI smoke sequence pass. Docker, `k3d-hachigan`, and signed Helm Diff are available in the elevated local shell. Bundled integration and rollback checks have live evidence. External-provider read-only behavior, interactive UI inspection, and cross-namespace log isolation remain open. Do not describe the profile as validated for shared environments.
 
 ## Immediate execution plan: security and validation
 
@@ -49,7 +49,7 @@ Keep this section as the source of truth for the current work. Track each item w
 
 1. **A — Security baseline: DONE (source-level).** Provider URLs are validated as clean HTTP(S) endpoints, redirects are not followed, bearer-token endpoints require HTTPS unless loopback, ArgoCD YAML tokens are rejected, and local Loki/OTLP exposure is called out in plans. Focused and full tests pass. Live cluster isolation remains Branch B/C work.
 2. **B — Collection isolation: TODO; depends on A’s threat boundaries.** Narrow Alloy discovery/RBAC if feasible; otherwise document exact permissions and make namespace opt-in filtering fail closed. Add a reproducible two-namespace check proving that an unenrolled namespace contributes no Loki entries. Verify chart rendering before live install.
-3. **C — Live validation: IN PROGRESS; upgrade review blocked on Helm Diff.** Bundled backend status/query, demo log enrollment, Grafana datasource/dashboard routes, trace search, profile retention basics, and cluster readiness have live evidence. External-provider read-only behavior, interactive UI inspection, two-namespace isolation, upgrade diff, and rollback remain open. See [live-validation.md](live-validation.md). Ordinary sandbox access to Docker/Kubernetes is denied; elevated local checks succeed. Helm Diff is absent because GnuPG installation needs an actual Windows Administrator Chocolatey session.
+3. **C — Live validation: IN PROGRESS.** Bundled backend status/query, demo log enrollment, Grafana datasource/dashboard routes, trace search, profile retention basics, and cluster readiness have live evidence. Upgrade diff and rollback now pass on k3d; the diff exposed and prevented an optional Grafana configuration regression. External-provider read-only behavior, interactive UI inspection, and two-namespace isolation remain open. See [live-validation.md](live-validation.md). Ordinary sandbox access to Docker/Kubernetes is denied; elevated local checks succeed.
 4. **D — Permission and data handling guide: TODO; follows A/B findings.** Publish a command/profile permission matrix and concise log sensitivity, retention, and local-stack exposure notes. Separate read-only commands from namespace mutation and cluster-scoped lifecycle operations.
 
 ### Completion criteria
@@ -65,7 +65,7 @@ Keep this section as the source of truth for the current work. Track each item w
 | --- | --- | --- | --- |
 | 2026-12-08 | A | DONE | Focused provider/config/profile tests and `go test ./...` pass; local smoke passes its read-only checks. |
 | 2026-12-08 | B | TODO | Alloy uses cluster-wide pod discovery and label filtering; live isolation check awaits cluster. |
-| 2026-12-08 | C | IN PROGRESS | Added [live-validation.md](live-validation.md), pinned dependency package, cluster startup, and prerequisite-before-test checks. Bundled stack and demo signals validated; Pushgateway chart mismatch fixed. Smoke tests pass. Helm Diff installation and upgrade rollback still need an actual Administrator Chocolatey session. |
+| 2026-12-08 | C | IN PROGRESS | GnuPG/Helm Diff installed and signature verified. Live Grafana resource diff and apply succeeded; diff caught/fixed optional profile config omission before changes. Controlled invalid-image upgrade rolled back successfully. External-provider, interactive UI, and two-namespace isolation checks remain. |
 | 2026-12-08 | D | TODO | Permission and data handling guidance not yet consolidated. |
 
 ## Product critique and improvement plan
@@ -78,7 +78,7 @@ This assessment is based on a source and documentation review, not a live-cluste
 - **Installation and integration:** Hachigan runs as a local CLI using the user's kubeconfig. The local stack is Helm-managed and optimized for disposable development clusters. Existing backends can be queried without adoption, but the user must configure their endpoints and provide compatible network access. There is no in-cluster Hachigan controller or generic extension/plugin interface.
 - **Coverage:** Kubernetes workload readiness, CPU and memory, selected HTTP rate/error/latency metrics, bounded log results, optional Tempo traces, Istio request signals, and ArgoCD metadata make a useful starter set. Metrics depend on a small hardcoded set of metric names and labels. Log collection does not instrument applications; traces require an OTLP-producing app or the demo generator. Missing signals are therefore normal for an uninstrumented project.
 - **Security:** Confirmations, ownership checks, read-only treatment of connected resources, and explicit namespace enrollment are good foundations. The local profile and backend access still need a documented least-privilege model and more secure defaults before use against shared or sensitive clusters.
-- **Efficiency:** Query and result limits exist, and the local stack uses single replicas with disposable storage. Prometheus profile detection probes multiple queries per application, while cluster inventory makes repeated sequential resource-list calls. Performance has not been measured on a representative cluster; the current target remains small projects.
+- **Efficiency:** Startup inventory reuses each namespace's resource reads, runs with bounded concurrency, and no longer waits for telemetry. The local k3d `--status` median improved from 2.23s to 0.63s (about 3.5×); a warmed executable benchmark currently measures about 68ms. Application detail still rescans overlapping resources, Prometheus repeats profile probes, and shared-cluster/API-server behavior has not been measured. See the [performance review](performance-review.md).
 
 ### Security review findings
 
@@ -101,7 +101,7 @@ These are source-review findings and hardening priorities, not claims of a compl
 2. **Close security gaps:** secure Alloy permissions and namespace filtering; make local Loki exposure explicit; replace insecure OTLP defaults outside local development; validate endpoints and redirects; move all credentials out of YAML; publish command/profile permission requirements.
 3. **Make first-run setup guided:** provide a short connect-existing workflow and a local-install workflow, explain each required endpoint and permission, detect prerequisites, and offer managed port-forwards with clear stop behavior.
 4. **Make signals adaptable:** support user-defined Prometheus query profiles and selectors, allow workload/pod label mapping, and make signal availability and query failures visible per capability. Add guidance for OpenTelemetry SDK/Collector instrumentation without promising automatic instrumentation.
-5. **Measure and reduce cost:** cache one cluster snapshot per refresh, avoid repeating resource lists, batch or parallelize bounded backend queries, cache profile detection, cap response bodies, and evaluate query rate/timeout budgets on small and medium clusters.
+5. **Measure and reduce cost:** follow the [performance review](performance-review.md): reuse the snapshot for application detail; reduce duplicate Prometheus profile probes and unnecessary Loki selector fallbacks; prevent overlapping slow refreshes with cancellation and deadlines; cap backend response bodies; then measure API request rate, latency, CPU, and memory on representative small and medium clusters.
 6. **Validate the intended audience:** complete the pending k3d checks, run a least-privileged RBAC profile, test unselected namespace isolation, verify Grafana links, and record CPU/memory/network/storage use. Keep shared-cluster and production claims out of the docs until these checks pass.
 
 ### Scope recommendation

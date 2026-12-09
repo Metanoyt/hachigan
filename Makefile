@@ -2,7 +2,7 @@ APP := hachigan
 LOCAL_CLUSTER := hachigan
 GOCACHE ?= $(CURDIR)/.gocache
 
-.PHONY: build run test fmt lint local-deps-install local-cluster-up local-cluster-down local-sample-apply local-smoke
+.PHONY: build run test fmt lint local-deps-install local-cluster-up local-cluster-down local-sample-apply local-smoke local-benchmark
 
 build:
 	set GOCACHE=$(GOCACHE)&& go build -buildvcs=false -o bin/$(APP) ./cmd/hachigan
@@ -31,6 +31,10 @@ local-sample-apply:
 # Repeatable, read-only acceptance smoke against the documented k3d target.
 local-smoke:
 	powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/local-smoke.ps1
+
+# Measure the Kubernetes inventory path on the documented local cluster.
+local-benchmark:
+	powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/benchmark-local.ps1
 
 local-cluster-down:
 	k3d cluster delete $(LOCAL_CLUSTER)

@@ -20,16 +20,18 @@ type Model struct {
 	refreshEvery time.Duration
 	grafanaURL   string
 
-	screen        state.Screen
-	cursor        int
-	detailCursor  int
-	err           error
-	loading       bool
-	refreshing    bool
-	detailLoading bool
-	actionRunning bool
-	pendingAction pendingAction
-	actionMessage string
+	screen               state.Screen
+	cursor               int
+	detailCursor         int
+	err                  error
+	loading              bool
+	refreshing           bool
+	detailLoading        bool
+	observabilityLoading bool
+	observabilityLoaded  bool
+	actionRunning        bool
+	pendingAction        pendingAction
+	actionMessage        string
 
 	overview      orchestrator.OverviewView
 	apps          orchestrator.ApplicationsView
@@ -40,14 +42,17 @@ type Model struct {
 }
 
 type dataLoadedMsg struct {
-	overview      orchestrator.OverviewView
-	apps          orchestrator.ApplicationsView
-	cluster       orchestrator.ClusterInventoryView
-	observability orchestrator.ObservabilityView
+	overview orchestrator.OverviewView
+	apps     orchestrator.ApplicationsView
+	cluster  orchestrator.ClusterInventoryView
 }
 
 type detailLoadedMsg struct {
 	detail orchestrator.ApplicationDetailView
+}
+
+type observabilityLoadedMsg struct {
+	view orchestrator.ObservabilityView
 }
 
 type actionDoneMsg struct {
@@ -114,6 +119,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.screen = state.ScreenCluster
 		case "4":
 			m.screen = state.ScreenObservability
+			if m.initialized && !m.observabilityLoaded && !m.observabilityLoading {
+				m.observabilityLoading = true
+				return m, m.loadObservability(m.apps.Applications)
+			}
 		case "up", "k":
 			if m.screen == state.ScreenApplications && m.cursor > 0 {
 				m.cursor--
@@ -168,13 +177,19 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.overview = msg.overview
 		m.apps = msg.apps
 		m.cluster = msg.cluster
-		m.observability = msg.observability
 		m.initialized = true
 		m.loading = false
 		m.refreshing = false
 		m.err = nil
+		m.observability = orchestrator.ObservabilityView{}
+		m.observabilityLoading = false
+		m.observabilityLoaded = false
 		if m.cursor >= len(m.apps.Applications) {
 			m.cursor = max(0, len(m.apps.Applications)-1)
+		}
+		if m.screen == state.ScreenObservability {
+			m.observabilityLoading = true
+			return m, m.loadObservability(m.apps.Applications)
 		}
 	case detailLoadedMsg:
 		m.appDetail = msg.detail
@@ -183,11 +198,17 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.detailCursor >= len(m.appDetail.Workloads) {
 			m.detailCursor = max(0, len(m.appDetail.Workloads)-1)
 		}
+	case observabilityLoadedMsg:
+		m.observability = msg.view
+		m.observabilityLoading = false
+		m.observabilityLoaded = true
+		m.err = nil
 	case errMsg:
 		m.err = msg.err
 		m.loading = false
 		m.refreshing = false
 		m.detailLoading = false
+		m.observabilityLoading = false
 		m.actionRunning = false
 		m.initialized = true
 	case actionDoneMsg:
@@ -247,7 +268,11 @@ func (m Model) View() string {
 	case state.ScreenCluster:
 		body = screens.Cluster(m.cluster)
 	case state.ScreenObservability:
-		body = screens.Observability(m.observability)
+		if m.observabilityLoading {
+			body = screens.ObservabilityLoading()
+		} else {
+			body = screens.Observability(m.observability)
+		}
 	default:
 		body = screens.Overview(m.overview)
 	}
@@ -268,11 +293,17 @@ func (m Model) View() string {
 }
 
 func (m Model) loadData() tea.Msg {
-	overview, apps, cluster, obs, err := m.orchestrator.Dashboard(context.Background())
+	overview, apps, cluster, err := m.orchestrator.DashboardInventory(context.Background())
 	if err != nil {
 		return errMsg{err: err}
 	}
-	return dataLoadedMsg{overview: overview, apps: apps, cluster: cluster, observability: obs}
+	return dataLoadedMsg{overview: overview, apps: apps, cluster: cluster}
+}
+
+func (m Model) loadObservability(apps []domain.Application) tea.Cmd {
+	return func() tea.Msg {
+		return observabilityLoadedMsg{view: m.orchestrator.ObservabilityFromApps(context.Background(), apps)}
+	}
 }
 
 func (m Model) loadDetail(namespace, name string) tea.Cmd {
