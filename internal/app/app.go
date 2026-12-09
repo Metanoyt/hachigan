@@ -34,8 +34,14 @@ func New(_ context.Context, cfg config.Config) (tui.Model, error) {
 	}
 	obs := observability.NewService(metricsProvider, logsProvider, cfg.Observability.LogLookback, providers...)
 	ops := operations.NewService(kubeProvider)
-	gitopsProvider := argocd.New(cfg.GitOps.ArgoCDEndpoint, cfg.GitOps.ArgoCDToken, cfg.GitOps.RequestTimeout)
-	gitopsService := gitops.NewService(gitopsProvider)
+	gitopsService := gitops.NewService(newGitOpsProvider(cfg))
 	orch := orchestrator.NewFull(kubeProvider, obs, ops, gitopsService)
 	return tui.New(orch, cfg.RefreshInterval, cfg.Observability.GrafanaEndpoint), nil
+}
+
+func newGitOpsProvider(cfg config.Config) gitops.Provider {
+	if cfg.GitOps.ArgoCDEndpoint == "" {
+		return nil
+	}
+	return argocd.New(cfg.GitOps.ArgoCDEndpoint, cfg.GitOps.ArgoCDToken, cfg.GitOps.RequestTimeout)
 }

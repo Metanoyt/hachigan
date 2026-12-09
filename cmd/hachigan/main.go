@@ -338,7 +338,11 @@ func main() {
 		if profileName == "istio-sidecar" {
 			plan, planErr = profiles.IstioPlan(contextName)
 		} else {
-			plan, planErr = profiles.LocalDevPlanWithOverride(contextName, removing || *withGrafana, removing || *withTempo, *profileOverride)
+			// Upgrade reviews must render every managed optional component with
+			// its generated configuration, just like removal plans enumerate all
+			// optional releases. Otherwise Helm Diff can propose deleting
+			// Grafana dashboards and Tempo datasource configuration.
+			plan, planErr = profiles.LocalDevPlanWithOverride(contextName, removing || upgrading || *withGrafana, removing || upgrading || *withTempo, *profileOverride)
 		}
 		if planErr != nil {
 			fmt.Fprintf(os.Stderr, "failed to build profile plan: %v\n", planErr)
