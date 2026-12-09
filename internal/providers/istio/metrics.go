@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/hachigan/hachigan/internal/domain"
+	"github.com/hachigan/hachigan/internal/httpsecurity"
 	"github.com/hachigan/hachigan/internal/observability"
 )
 
@@ -26,7 +27,7 @@ func New(endpoint string, timeout time.Duration) *MetricsClient {
 	if timeout <= 0 {
 		timeout = 5 * time.Second
 	}
-	return &MetricsClient{endpoint: strings.TrimRight(endpoint, "/"), http: &http.Client{Timeout: timeout}}
+	return &MetricsClient{endpoint: strings.TrimRight(endpoint, "/"), http: httpsecurity.Client(timeout)}
 }
 
 // ApplicationMesh queries only Istio proxy telemetry. These values are kept
@@ -59,6 +60,9 @@ func (c *MetricsClient) ApplicationMesh(ctx context.Context, identity domain.Ser
 }
 
 func (c *MetricsClient) query(ctx context.Context, promQL string) (float64, error) {
+	if _, err := httpsecurity.ValidateEndpoint(c.endpoint); err != nil {
+		return 0, fmt.Errorf("invalid Prometheus endpoint: %w", err)
+	}
 	endpoint, err := url.Parse(c.endpoint + "/api/v1/query")
 	if err != nil {
 		return 0, err

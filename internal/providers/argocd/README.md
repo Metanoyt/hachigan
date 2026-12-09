@@ -25,8 +25,7 @@ Configure with:
 ```yaml
 gitops:
   argocdEndpoint: https://argocd.example.com
-  argocdToken: token-value
   requestTimeout: 5s
 ```
 
-`HACHIGAN_ARGOCD_TOKEN` can provide the token when it should not be stored in YAML.
+Provide credentials only through `HACHIGAN_ARGOCD_TOKEN`; config files containing `argocdToken` are rejected. Remote token-authenticated endpoints must use HTTPS. HTTP is allowed for loopback development endpoints such as `localhost`.

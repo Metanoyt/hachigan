@@ -85,9 +85,15 @@ func Load(path string) (Config, error) {
 			GrafanaEndpoint    *string `yaml:"grafanaEndpoint"`
 			TempoEndpoint      *string `yaml:"tempoEndpoint"`
 		} `yaml:"observability"`
+		GitOps struct {
+			ArgoCDToken *string `yaml:"argocdToken"`
+		} `yaml:"gitops"`
 	}
 	if err := yaml.Unmarshal(data, &endpointPresence); err != nil {
 		return Config{}, err
+	}
+	if endpointPresence.GitOps.ArgoCDToken != nil && *endpointPresence.GitOps.ArgoCDToken != "" {
+		return Config{}, errors.New("gitops.argocdToken must not be stored in YAML; set HACHIGAN_ARGOCD_TOKEN in the environment")
 	}
 	cfg.PrometheusConfigured = endpointPresence.Observability.PrometheusEndpoint != nil && *endpointPresence.Observability.PrometheusEndpoint != ""
 	cfg.LokiConfigured = endpointPresence.Observability.LokiEndpoint != nil && *endpointPresence.Observability.LokiEndpoint != ""

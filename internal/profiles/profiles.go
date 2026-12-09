@@ -95,6 +95,7 @@ func LocalDevPlanWithOverride(contextName string, withGrafana, withTempo bool, o
 				if err := addAlloyTraceConfig(&component); err != nil {
 					return Plan{}, err
 				}
+				component.Settings = append(component.Settings, "Local-only security: Alloy sends OTLP to the in-cluster Tempo service with TLS verification disabled; do not use this profile across untrusted networks.")
 			}
 			if component.Name == "Grafana" {
 				if err := addDashboardAssets(&component); err != nil {

@@ -32,7 +32,41 @@ These are acceptance checks for the existing product, not promises of new featur
 3. **Check Grafana links:** open the generated dashboard and Explore URLs; confirm namespace, app, and time range arrive in useful filtered views. Follow one demo trace link if Grafana/Tempo are enabled.
 4. **Recheck the local profile:** render the pinned charts, record resource use, validate retention/resource presets, and exercise an upgrade diff and rollback on k3d.
 
-The automated test suite and read-only CLI smoke sequence pass. The live checks above remain open because the last validation environment had no usable Docker connection, kube context, or Helm Diff plugin. Do not describe the profile as validated for shared environments until those cluster checks pass.
+The automated test suite and read-only CLI smoke sequence pass. Docker access and the `k3d-hachigan` context are now available and both nodes are Ready. Live checks remain open until the signed Helm Diff plugin is installed and the acceptance checklist is executed. Do not describe the profile as validated for shared environments until those cluster checks pass.
+
+## Immediate execution plan: security and validation
+
+Keep this section as the source of truth for the current work. Track each item with `TODO`, `IN PROGRESS`, `BLOCKED`, or `DONE`; add a date and short evidence note when changing status. A completed source change does not complete its corresponding live acceptance check.
+
+### Fast feedback loop
+
+- **Every code change:** run the narrow package test first (`go test ./internal/<package>`), then `go test ./...` before marking the change ready.
+- **Docs or profile-plan changes:** run the relevant profile/config tests and the matching read-only CLI command (`--plan ...`); capture the output as review evidence.
+- **Local smoke:** run `./scripts/local-smoke.ps1` (PowerShell) or `make local-smoke` (Unix). This is a repeatable read-only gate, not proof of live installation, log isolation, or rollback.
+- **Live acceptance:** use the k3d checklist below only after Docker, an active `k3d-hachigan` context, and Helm Diff are available. Record command, result, and any cleanup in the checklist. Keep credentials out of the repository and test output.
+
+### Work branches
+
+1. **A — Security baseline: DONE (source-level).** Provider URLs are validated as clean HTTP(S) endpoints, redirects are not followed, bearer-token endpoints require HTTPS unless loopback, ArgoCD YAML tokens are rejected, and local Loki/OTLP exposure is called out in plans. Focused and full tests pass. Live cluster isolation remains Branch B/C work.
+2. **B — Collection isolation: TODO; depends on A’s threat boundaries.** Narrow Alloy discovery/RBAC if feasible; otherwise document exact permissions and make namespace opt-in filtering fail closed. Add a reproducible two-namespace check proving that an unenrolled namespace contributes no Loki entries. Verify chart rendering before live install.
+3. **C — Live validation: IN PROGRESS; upgrade review blocked on Helm Diff.** Bundled backend status/query, demo log enrollment, Grafana datasource/dashboard routes, trace search, profile retention basics, and cluster readiness have live evidence. External-provider read-only behavior, interactive UI inspection, two-namespace isolation, upgrade diff, and rollback remain open. See [live-validation.md](live-validation.md). Ordinary sandbox access to Docker/Kubernetes is denied; elevated local checks succeed. Helm Diff is absent because GnuPG installation needs an actual Windows Administrator Chocolatey session.
+4. **D — Permission and data handling guide: TODO; follows A/B findings.** Publish a command/profile permission matrix and concise log sensitivity, retention, and local-stack exposure notes. Separate read-only commands from namespace mutation and cluster-scoped lifecycle operations.
+
+### Completion criteria
+
+- **A complete:** focused regression tests cover malformed, credential-bearing, and redirecting URLs; YAML token behavior is explicit and documented; local insecure settings are visible in the plan; `go test ./...` passes.
+- **B complete:** rendered profile and effective RBAC are reviewed; an isolated namespace test demonstrates that unenrolled logs never reach Loki; enrollment and removal behavior are recorded.
+- **C complete:** each pending validation item above has a recorded result, including any unavailable optional integration. Upgrade and rollback evidence is from the documented k3d cluster.
+- **D complete:** docs identify required Kubernetes permissions, external endpoint security expectations, collected data, and retention boundaries without implying shared-cluster or production validation.
+
+### Progress log
+
+| Date | Branch | Status | Evidence / blocker |
+| --- | --- | --- | --- |
+| 2026-12-08 | A | DONE | Focused provider/config/profile tests and `go test ./...` pass; local smoke passes its read-only checks. |
+| 2026-12-08 | B | TODO | Alloy uses cluster-wide pod discovery and label filtering; live isolation check awaits cluster. |
+| 2026-12-08 | C | IN PROGRESS | Added [live-validation.md](live-validation.md), pinned dependency package, cluster startup, and prerequisite-before-test checks. Bundled stack and demo signals validated; Pushgateway chart mismatch fixed. Smoke tests pass. Helm Diff installation and upgrade rollback still need an actual Administrator Chocolatey session. |
+| 2026-12-08 | D | TODO | Permission and data handling guidance not yet consolidated. |
 
 ## Product critique and improvement plan
 

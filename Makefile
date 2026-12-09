@@ -2,7 +2,7 @@ APP := hachigan
 LOCAL_CLUSTER := hachigan
 GOCACHE ?= $(CURDIR)/.gocache
 
-.PHONY: build run test fmt lint local-cluster-up local-cluster-down local-sample-apply local-smoke
+.PHONY: build run test fmt lint local-deps-install local-cluster-up local-cluster-down local-sample-apply local-smoke
 
 build:
 	set GOCACHE=$(GOCACHE)&& go build -buildvcs=false -o bin/$(APP) ./cmd/hachigan
@@ -19,21 +19,18 @@ fmt:
 lint:
 	@echo "lint placeholder: install golangci-lint or wire project linting in a later phase"
 
+local-deps-install:
+	powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/install-local-deps.ps1
+
 local-cluster-up:
-	k3d cluster create $(LOCAL_CLUSTER) --agents 1 --wait
-	kubectl config use-context k3d-$(LOCAL_CLUSTER)
-	kubectl apply -f deploy/local/sample-workloads.yaml
+	powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/up-local-cluster.ps1
 
 local-sample-apply:
 	kubectl apply -f deploy/local/sample-workloads.yaml
 
-# Repeatable, read-only acceptance smoke against the documented k3d target (Unix).
+# Repeatable, read-only acceptance smoke against the documented k3d target.
 local-smoke:
-	go test ./...
-	go run ./cmd/hachigan --status
-	go run ./cmd/hachigan --plan local-dev
-	go run ./cmd/hachigan --plan local-dev --with-grafana --with-tempo
-	go run ./cmd/hachigan --plan istio-sidecar
+	powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/local-smoke.ps1
 
 local-cluster-down:
 	k3d cluster delete $(LOCAL_CLUSTER)

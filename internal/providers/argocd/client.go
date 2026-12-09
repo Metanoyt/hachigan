@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/hachigan/hachigan/internal/gitops"
+	"github.com/hachigan/hachigan/internal/httpsecurity"
 )
 
 type Client struct {
@@ -24,10 +25,17 @@ func New(endpoint, token string, timeout time.Duration) *Client {
 	if timeout <= 0 {
 		timeout = 5 * time.Second
 	}
-	return &Client{endpoint: strings.TrimRight(endpoint, "/"), token: token, http: &http.Client{Timeout: timeout}}
+	return &Client{endpoint: strings.TrimRight(endpoint, "/"), token: token, http: httpsecurity.Client(timeout)}
 }
 
 func (c *Client) Applications(ctx context.Context) ([]gitops.Application, error) {
+	endpoint, err := httpsecurity.ValidateEndpoint(c.endpoint)
+	if err != nil {
+		return nil, fmt.Errorf("invalid ArgoCD endpoint: %w", err)
+	}
+	if c.token != "" && endpoint.Scheme != "https" && !httpsecurity.IsLoopback(endpoint) {
+		return nil, fmt.Errorf("ArgoCD bearer-token endpoints must use HTTPS unless they target loopback")
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.endpoint+"/api/v1/applications", nil)
 	if err != nil {
 		return nil, err

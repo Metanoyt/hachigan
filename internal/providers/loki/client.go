@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hachigan/hachigan/internal/httpsecurity"
 	"github.com/hachigan/hachigan/internal/observability"
 )
 
@@ -26,7 +27,7 @@ func New(endpoint string, timeout time.Duration) *Client {
 	if timeout <= 0 {
 		timeout = 5 * time.Second
 	}
-	return &Client{endpoint: strings.TrimRight(endpoint, "/"), http: &http.Client{Timeout: timeout}}
+	return &Client{endpoint: strings.TrimRight(endpoint, "/"), http: httpsecurity.Client(timeout)}
 }
 
 func (c *Client) ApplicationLogs(ctx context.Context, scope observability.LogScope, lookback time.Duration, limit int) ([]observability.LogEntry, error) {
@@ -56,6 +57,9 @@ func (c *Client) ApplicationLogs(ctx context.Context, scope observability.LogSco
 }
 
 func (c *Client) queryRange(ctx context.Context, query string, lookback time.Duration, limit int) ([]observability.LogEntry, error) {
+	if _, err := httpsecurity.ValidateEndpoint(c.endpoint); err != nil {
+		return nil, fmt.Errorf("invalid Loki endpoint: %w", err)
+	}
 	values := url.Values{}
 	values.Set("query", query)
 	values.Set("start", strconv.FormatInt(time.Now().Add(-lookback).UnixNano(), 10))

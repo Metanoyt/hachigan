@@ -93,7 +93,7 @@ func TestProvisionDashboardsUsesReservedUIDsAndBearerToken(t *testing.T) {
 		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"status":"success"}`)), Header: make(http.Header), Request: r}, nil
 	})}
 	ctx := context.Background()
-	results, err := ProvisionDashboards(ctx, client, "http://grafana.example/grafana", "secret", assets)
+	results, err := ProvisionDashboards(ctx, client, "https://grafana.example/grafana", "secret", assets)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,7 +128,7 @@ func TestProvisionDataSourcesUsesOnlyHachiganUIDs(t *testing.T) {
 		seen[source.UID] = source.Type + " " + source.URL
 		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"message":"success"}`)), Header: make(http.Header), Request: r}, nil
 	})}
-	results, err := ProvisionDataSources(context.Background(), client, "http://grafana.example/grafana", "secret", "http://prom.example:9090", "http://loki.example:3100")
+	results, err := ProvisionDataSources(context.Background(), client, "https://grafana.example/grafana", "secret", "http://prom.example:9090", "http://loki.example:3100")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,7 +141,7 @@ func TestProvisionDataSourcesRejectsCredentialBearingURL(t *testing.T) {
 	_, err := ProvisionDataSources(context.Background(), &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
 		t.Fatal("request should not be sent")
 		return nil, nil
-	})}, "http://grafana.example", "secret", "http://user:password@prom.example", "http://loki.example")
+	})}, "https://grafana.example", "secret", "http://user:password@prom.example", "http://loki.example")
 	if err == nil || !strings.Contains(err.Error(), "clean URL") {
 		t.Fatalf("error = %v, want credential URL rejection", err)
 	}

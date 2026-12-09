@@ -34,6 +34,8 @@ func TestLocalDevPlanIsStableAndListsExpectedComponents(t *testing.T) {
 		"persistentVolume:",
 		"service hachigan-prometheus-server port 80 to localhost:9090",
 		"service hachigan-loki port 3100 to localhost:3100",
+		"Loki authentication is disabled",
+		"cluster-wide pod metadata and log read access",
 		"Optional: Grafana",
 		"Optional: Tempo",
 		"Preview only",
@@ -41,6 +43,11 @@ func TestLocalDevPlanIsStableAndListsExpectedComponents(t *testing.T) {
 		if !strings.Contains(firstText.String(), expected) {
 			t.Errorf("plan is missing %q", expected)
 		}
+	}
+	prometheus := first.Components[0].Values
+	dependency, ok := prometheus["prometheus-pushgateway"].(map[string]any)
+	if !ok || dependency["enabled"] != false {
+		t.Fatalf("Prometheus Pushgateway chart dependency must be disabled: %#v", prometheus["prometheus-pushgateway"])
 	}
 }
 
@@ -184,6 +191,12 @@ func TestLocalDevPlanCanIncludeOptionalTempo(t *testing.T) {
 			configMap := alloy["configMap"].(map[string]any)
 			if !strings.Contains(configMap["content"].(string), "otelcol.receiver.otlp") {
 				t.Fatal("Alloy OTLP receiver missing from Tempo plan")
+			}
+			if !strings.Contains(configMap["content"].(string), "insecure = true") {
+				t.Fatal("expected local-only insecure OTLP setting")
+			}
+			if !strings.Contains(strings.Join(component.Settings, " "), "TLS verification disabled") {
+				t.Fatal("plan settings do not warn about insecure local OTLP")
 			}
 		}
 	}

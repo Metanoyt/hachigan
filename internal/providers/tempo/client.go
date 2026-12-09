@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/hachigan/hachigan/internal/domain"
+	"github.com/hachigan/hachigan/internal/httpsecurity"
 	"github.com/hachigan/hachigan/internal/observability"
 )
 
@@ -26,10 +27,13 @@ func New(endpoint string, timeout time.Duration) *Client {
 	if timeout <= 0 {
 		timeout = 5 * time.Second
 	}
-	return &Client{endpoint: strings.TrimRight(endpoint, "/"), http: &http.Client{Timeout: timeout}}
+	return &Client{endpoint: strings.TrimRight(endpoint, "/"), http: httpsecurity.Client(timeout)}
 }
 
 func (c *Client) ApplicationTraces(ctx context.Context, identity domain.ServiceIdentity, interval domain.TimeRange, limit int) ([]observability.TraceEntry, error) {
+	if _, err := httpsecurity.ValidateEndpoint(c.endpoint); err != nil {
+		return nil, fmt.Errorf("invalid Tempo endpoint: %w", err)
+	}
 	if limit <= 0 {
 		limit = 20
 	}

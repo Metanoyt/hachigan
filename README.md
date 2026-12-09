@@ -14,7 +14,7 @@ Install or remove the local profile with `go run ./cmd/hachigan --install local-
 
 Customize a local profile without editing Hachigan with `--profile-override path/to/override.yaml` on `--plan`, `--install`, or `--upgrade local-dev`. Start from [the override example](internal/profiles/local-dev.override.example.yaml); the profile API/name/version must match. Override maps merge recursively, while scalars and lists replace defaults. Release/chart identity, namespace, scope, endpoints, optional selection, and removal behavior are fixed by Hachigan. The [small resource preset](internal/profiles/presets/small.yaml) and [7-day metrics retention preset](internal/profiles/presets/retention-7d.yaml) can be used as override files.
 
-Upgrade only Hachigan-managed releases with `go run ./cmd/hachigan --upgrade local-dev [--profile-override path]`. It renders every selected component's server-aware diff through the Helm Diff plugin, displays all diffs, then asks for confirmation. If a release is absent or not Hachigan-owned, or the diff cannot be produced, no upgrade is applied. Accepted upgrades use Helm's atomic rollback behavior on failure. Install also uses atomic Helm changes. Run `make local-smoke` on Unix or `./scripts/local-smoke.ps1` in PowerShell for the repeatable read-only k3d acceptance sequence; the cluster must already exist and be the active context.
+Upgrade only Hachigan-managed releases with `go run ./cmd/hachigan --upgrade local-dev [--profile-override path]`. It renders every selected component's server-aware diff through the Helm Diff plugin, displays all diffs, then asks for confirmation. If a release is absent or not Hachigan-owned, or the diff cannot be produced, no upgrade is applied. Accepted upgrades use Helm's atomic rollback behavior on failure. Install also uses atomic Helm changes. Run `make local-smoke` or `./scripts/local-smoke.ps1` in PowerShell for the repeatable read-only k3d smoke; it checks the active cluster and dependencies before tests and does not execute live acceptance actions.
 
 For a connected Grafana instance, set explicit Grafana, Prometheus, and Loki endpoints in the config and provide a Grafana service-account token through `HACHIGAN_GRAFANA_TOKEN`, then run `go run ./cmd/hachigan --provision-dashboards`. Hachigan previews the exact datasource and dashboard UIDs and asks for confirmation. It creates or updates only its reserved datasource UIDs and two dashboard UIDs; URLs with embedded credentials or query tokens are rejected. Application detail shows a filtered dashboard link and a Loki Explore link with the namespace, app, and last-hour range.
 
@@ -26,7 +26,13 @@ Istio is a separate opt-in sidecar profile: review `--plan istio-sidecar`, insta
 
 ## Quickstart
 
-Prerequisites: Go, kubectl, and k3d.
+Install the grouped local development dependencies from PowerShell. The script reads [the pinned dependency manifest](scripts/local-dependencies.json), installs missing tools through Chocolatey, and installs Helm Diff only after verifying its signing key fingerprint and release signature. Chocolatey may require an Administrator PowerShell window when a package is missing.
+
+```powershell
+.\scripts\install-local-deps.ps1
+```
+
+Start Docker Desktop, bring up or resume the named k3d cluster, select its context, and apply the demo workloads:
 
 Create a local k3d cluster and apply demo resources:
 
@@ -97,4 +103,4 @@ make local-cluster-down
 make test
 ```
 
-The Makefile points Go at a repo-local `.gocache`, which keeps local and sandboxed test runs reproducible.
+The Makefile points Go at a repo-local `.gocache`, which keeps local and sandboxed test runs reproducible. `make local-smoke` checks Docker, the target context, and Helm Diff before tests, then runs compact read-only CLI checks. It does not perform live acceptance actions.

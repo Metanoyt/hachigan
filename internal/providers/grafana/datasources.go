@@ -6,9 +6,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"net/url"
 	"path"
 	"strings"
+	"time"
+
+	"github.com/hachigan/hachigan/internal/httpsecurity"
 )
 
 type dataSource struct {
@@ -39,17 +41,21 @@ func ProvisionTempoDataSource(ctx context.Context, client *http.Client, endpoint
 }
 
 func provisionDataSources(ctx context.Context, client *http.Client, endpoint, token string, sources []dataSource) ([]ProvisionResult, error) {
-	base, err := url.Parse(strings.TrimRight(endpoint, "/"))
-	if err != nil || base.Scheme == "" || base.Host == "" || base.User != nil || base.RawQuery != "" || base.Fragment != "" {
-		return nil, fmt.Errorf("invalid Grafana endpoint")
+	base, err := httpsecurity.ValidateEndpoint(strings.TrimRight(endpoint, "/"))
+	if err != nil {
+		return nil, fmt.Errorf("invalid Grafana endpoint: %w", err)
+	}
+	if token != "" && base.Scheme != "https" && !httpsecurity.IsLoopback(base) {
+		return nil, fmt.Errorf("Grafana bearer-token endpoints must use HTTPS unless they target loopback")
 	}
 	if client == nil {
-		client = http.DefaultClient
+		client = httpsecurity.Client(5 * time.Second)
+	} else {
+		client = secureClient(client)
 	}
 	results := make([]ProvisionResult, 0, len(sources))
 	for _, source := range sources {
-		parsed, err := url.Parse(source.URL)
-		if err != nil || parsed.Scheme == "" || parsed.Host == "" || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" {
+		if _, err := httpsecurity.ValidateEndpoint(source.URL); err != nil {
 			return results, fmt.Errorf("%s endpoint must be a clean URL without credentials, query, or fragment", source.Name)
 		}
 		payload, err := json.Marshal(source)

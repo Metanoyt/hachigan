@@ -6,9 +6,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"net/url"
 	"path"
 	"strings"
+	"time"
+
+	"github.com/hachigan/hachigan/internal/httpsecurity"
 )
 
 type ProvisionResult struct {
@@ -19,12 +21,17 @@ type ProvisionResult struct {
 // ProvisionDashboards creates or updates only the two reserved Hachigan UIDs.
 // The supplied token is used only in the Authorization header.
 func ProvisionDashboards(ctx context.Context, client *http.Client, endpoint, token string, assets map[string][]byte) ([]ProvisionResult, error) {
-	base, err := url.Parse(strings.TrimRight(endpoint, "/"))
-	if err != nil || base.Scheme == "" || base.Host == "" || base.User != nil || base.RawQuery != "" || base.Fragment != "" {
-		return nil, fmt.Errorf("invalid Grafana endpoint")
+	base, err := httpsecurity.ValidateEndpoint(strings.TrimRight(endpoint, "/"))
+	if err != nil {
+		return nil, fmt.Errorf("invalid Grafana endpoint: %w", err)
+	}
+	if token != "" && base.Scheme != "https" && !httpsecurity.IsLoopback(base) {
+		return nil, fmt.Errorf("Grafana bearer-token endpoints must use HTTPS unless they target loopback")
 	}
 	if client == nil {
-		client = http.DefaultClient
+		client = httpsecurity.Client(5 * time.Second)
+	} else {
+		client = secureClient(client)
 	}
 	results := make([]ProvisionResult, 0, 2)
 	for _, entry := range []struct{ name, uid string }{
@@ -65,4 +72,10 @@ func ProvisionDashboards(ctx context.Context, client *http.Client, endpoint, tok
 		results = append(results, ProvisionResult{UID: entry.uid, Status: "provisioned"})
 	}
 	return results, nil
+}
+
+func secureClient(client *http.Client) *http.Client {
+	copy := *client
+	copy.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return &copy
 }

@@ -22,6 +22,8 @@ spec:
       values:
         alertmanager:
           enabled: false
+        prometheus-pushgateway:
+          enabled: false
         pushgateway:
           enabled: false
         server:
@@ -43,6 +45,7 @@ spec:
       settings:
         - Monolithic single replica, local filesystem storage, and no external object storage.
         - Gateway and Loki canary disabled; access the Loki service directly on port 3100. The chart's canary-dependent Helm test is disabled.
+        - "Local-only security: Loki authentication is disabled. Keep this service on a trusted disposable cluster; do not use this profile on shared or untrusted networks."
         - Persistent volume disabled; Loki data is disposable with the local profile.
       values:
         deploymentMode: Monolithic
@@ -79,13 +82,14 @@ spec:
       chart: grafana/alloy
       repository: https://grafana.github.io/helm-charts
       version: "1.15.0"
-      scope: Single Deployment with cluster read access; tails logs only from namespaces labeled hachigan.dev/logs-enabled=true.
+      scope: Single Deployment with cluster-wide pod metadata and log read access; tails logs only from namespaces labeled hachigan.dev/logs-enabled=true.
       resources:
         - Alloy Deployment, Service, ConfigMap, ServiceAccount, ClusterRole, and ClusterRoleBinding
       settings:
         - Kubernetes API log collection; no host log mounts or privileged containers.
         - Installs one Alloy replica to avoid duplicate cluster-wide watches and log ingestion.
         - No namespaces are enrolled by installing the profile alone; namespace label changes do not restart workloads.
+        - "Verify namespace filtering and effective RBAC before using outside the disposable local cluster."
       values:
         controller:
           type: deployment

@@ -1,0 +1,18 @@
+{
+  "tools": {
+    "go": "1.27.4",
+    "dockerDesktop": "latest",
+    "k3d": "5.9.0",
+    "kubectl": "1.37.2",
+    "helm": "4.1.4",
+    "gnupg": "2.5.21",
+    "helmDiff": "3.15.15"
+  },
+  "helmDiff": {
+    "repository": "https://github.com/databus23/helm-diff",
+    "releaseTag": "v3.15.15",
+    "windowsAsset": "diff-3.15.15-windows-amd64.tgz",
+    "signingKeyUrl": "https://github.com/databus23.gpg",
+    "signingKeyFingerprint": "C5645EF47482257A1F806D2BEA17A2A206AFF8CD"
+  }
+}

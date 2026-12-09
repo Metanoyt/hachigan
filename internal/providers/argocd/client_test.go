@@ -17,7 +17,7 @@ func (f testTransport) RoundTrip(req *http.Request) (*http.Response, error) { re
 
 func TestApplicationsMapsArgoCDResponse(t *testing.T) {
 	var auth string
-	client := New("http://argocd.example", "token", time.Second)
+	client := New("https://argocd.example", "token", time.Second)
 	client.http = &http.Client{Transport: testTransport(func(r *http.Request) (*http.Response, error) {
 		auth = r.Header.Get("Authorization")
 		body := `{"items":[{"metadata":{"name":"api","namespace":"argocd"},"spec":{"project":"default","source":{"repoURL":"https://git.example/repo.git","path":"apps/api","targetRevision":"main"},"destination":{"server":"https://kubernetes.default.svc","namespace":"demo"}},"status":{"sync":{"status":"Synced","revision":"abc123"},"health":{"status":"Healthy"}}}]}`
@@ -49,5 +49,13 @@ func TestApplicationsReturnsHTTPError(t *testing.T) {
 	_, err := client.Applications(context.Background())
 	if err == nil || err.Error() != "argocd returned HTTP 401" {
 		t.Fatalf("err=%v", err)
+	}
+}
+
+func TestApplicationsRejectsBearerTokenOverRemoteHTTP(t *testing.T) {
+	client := New("http://argocd.example", "token", time.Second)
+	_, err := client.Applications(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "must use HTTPS") {
+		t.Fatalf("Applications error = %v, want HTTPS requirement", err)
 	}
 }

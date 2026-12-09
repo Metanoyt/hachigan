@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hachigan/hachigan/internal/httpsecurity"
 	"github.com/hachigan/hachigan/internal/observability"
 )
 
@@ -31,7 +32,7 @@ func New(endpoint string, timeout time.Duration) *Client {
 	if timeout <= 0 {
 		timeout = 5 * time.Second
 	}
-	return &Client{endpoint: strings.TrimRight(endpoint, "/"), http: &http.Client{Timeout: timeout}, profiles: DefaultProfiles()}
+	return &Client{endpoint: strings.TrimRight(endpoint, "/"), http: httpsecurity.Client(timeout), profiles: DefaultProfiles()}
 }
 
 func DefaultProfiles() []Profile {
@@ -104,6 +105,9 @@ func (c *Client) selectProfile(ctx context.Context, req observability.Applicatio
 }
 
 func (c *Client) queryValue(ctx context.Context, query string) (float64, error) {
+	if _, err := httpsecurity.ValidateEndpoint(c.endpoint); err != nil {
+		return 0, fmt.Errorf("invalid Prometheus endpoint: %w", err)
+	}
 	values := url.Values{}
 	values.Set("query", query)
 	requestURL := c.endpoint + "/api/v1/query?" + values.Encode()

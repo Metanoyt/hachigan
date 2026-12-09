@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/hachigan/hachigan/internal/config"
+	"github.com/hachigan/hachigan/internal/httpsecurity"
 	"github.com/hachigan/hachigan/internal/providers/kubernetes"
 )
 
@@ -36,7 +37,7 @@ type SnapshotProvider interface {
 // Collect reads the current Kubernetes inventory and probes configured endpoints.
 // It does not create or modify cluster resources.
 func Collect(ctx context.Context, kube SnapshotProvider, cfg config.Config, contextName string) Report {
-	return collect(ctx, kube, cfg, contextName, http.DefaultClient)
+	return collect(ctx, kube, cfg, contextName, httpsecurity.Client(5*time.Second))
 }
 
 func collect(ctx context.Context, kube SnapshotProvider, cfg config.Config, contextName string, httpClient *http.Client) Report {
@@ -109,8 +110,8 @@ func endpointComponent(ctx context.Context, httpClient *http.Client, name, endpo
 }
 
 func probeQuery(ctx context.Context, httpClient *http.Client, endpoint, queryPath string) string {
-	parsed, err := url.Parse(endpoint)
-	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
+	parsed, err := httpsecurity.ValidateEndpoint(endpoint)
+	if err != nil {
 		return "configured/unreachable"
 	}
 	queryURL, err := url.Parse(queryPath)
@@ -164,8 +165,8 @@ func detectedComponent(name string, detected bool, inventoryErr error) Component
 }
 
 func probe(ctx context.Context, httpClient *http.Client, endpoint, healthPath string) string {
-	parsed, err := url.Parse(endpoint)
-	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
+	parsed, err := httpsecurity.ValidateEndpoint(endpoint)
+	if err != nil {
 		return "configured/unreachable"
 	}
 	parsed.Path = strings.TrimRight(parsed.Path, "/") + healthPath

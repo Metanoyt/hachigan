@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -33,5 +34,30 @@ func TestEndpointConfiguredTracksExplicitYAMLValues(t *testing.T) {
 				t.Fatalf("configured endpoints = (%t, %t, %t, %t), want (%t, %t, %t, %t)", cfg.PrometheusConfigured, cfg.LokiConfigured, cfg.GrafanaConfigured, cfg.TempoConfigured, tt.prometheus, tt.loki, tt.grafana, tt.tempo)
 			}
 		})
+	}
+}
+
+func TestLoadRejectsArgoCDTokenInYAML(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte("gitops:\n  argocdToken: checked-in-secret\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(path); err == nil || !strings.Contains(err.Error(), "HACHIGAN_ARGOCD_TOKEN") {
+		t.Fatalf("Load error = %v, want environment-variable guidance", err)
+	}
+}
+
+func TestLoadAcceptsArgoCDTokenFromEnvironment(t *testing.T) {
+	t.Setenv("HACHIGAN_ARGOCD_TOKEN", "environment-secret")
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte("gitops:\n  argocdEndpoint: https://argocd.example\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.GitOps.ArgoCDToken != "environment-secret" {
+		t.Fatal("environment token was not loaded")
 	}
 }
