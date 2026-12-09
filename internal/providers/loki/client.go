@@ -36,7 +36,26 @@ func (c *Client) ApplicationLogs(ctx context.Context, scope observability.LogSco
 	if limit <= 0 {
 		limit = 20
 	}
-	query := renderLogQL(scope)
+
+	queries := renderLogQLQueries(scope)
+	var lastEntries []observability.LogEntry
+	var lastErr error
+	for _, query := range queries {
+		entries, err := c.queryRange(ctx, query, lookback, limit)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		if len(entries) > 0 {
+			return entries, nil
+		}
+		lastEntries = entries
+		lastErr = nil
+	}
+	return lastEntries, lastErr
+}
+
+func (c *Client) queryRange(ctx context.Context, query string, lookback time.Duration, limit int) ([]observability.LogEntry, error) {
 	values := url.Values{}
 	values.Set("query", query)
 	values.Set("start", strconv.FormatInt(time.Now().Add(-lookback).UnixNano(), 10))
@@ -83,19 +102,64 @@ type queryRangeResponse struct {
 }
 
 func renderLogQL(scope observability.LogScope) string {
-	selectors := []string{}
-	if scope.Namespace != "" {
-		selectors = append(selectors, fmt.Sprintf(`namespace="%s"`, escapeLabelValue(scope.Namespace)))
-	}
-	if scope.Workload != "" {
-		selectors = append(selectors, fmt.Sprintf(`pod=~"%s.*"`, escapeLabelValue(scope.Workload)))
-	} else if scope.AppName != "" {
-		selectors = append(selectors, fmt.Sprintf(`app=~"%s|.*%s.*"`, escapeLabelValue(scope.AppName), escapeLabelValue(scope.AppName)))
-	}
-	if len(selectors) == 0 {
+	queries := renderLogQLQueries(scope)
+	if len(queries) == 0 {
 		return `{}`
 	}
-	return "{" + strings.Join(selectors, ",") + "}"
+	return queries[0]
+}
+
+func renderLogQLQueries(scope observability.LogScope) []string {
+	return renderSelectorQueries(selectorAlternatives(scope))
+}
+
+func selectorAlternatives(scope observability.LogScope) [][]string {
+	base := []string{}
+	if scope.Identity.Namespace != "" {
+		base = append(base, fmt.Sprintf(`namespace="%s"`, escapeLabelValue(scope.Identity.Namespace)))
+	}
+
+	alternatives := [][]string{}
+	if scope.Workload != "" {
+		pattern := escapeRegexValue(scope.Workload) + ".*"
+		for _, label := range []string{"workload", "pod"} {
+			alternatives = append(alternatives, appendSelector(base, fmt.Sprintf(`%s=~"%s"`, label, pattern)))
+		}
+	} else if scope.Identity.App != "" {
+		pattern := escapeRegexValue(scope.Identity.App)
+		for _, label := range []string{"app_kubernetes_io_name", "app", "workload", "pod"} {
+			alternatives = append(alternatives, appendSelector(base, fmt.Sprintf(`%s=~"%s|.*%s.*"`, label, pattern, pattern)))
+		}
+	}
+
+	if len(alternatives) == 0 && len(base) > 0 {
+		alternatives = append(alternatives, base)
+	}
+	return alternatives
+}
+
+func appendSelector(base []string, selector string) []string {
+	out := make([]string, 0, len(base)+1)
+	out = append(out, base...)
+	out = append(out, selector)
+	return out
+}
+
+func renderSelectorQueries(alternatives [][]string) []string {
+	if len(alternatives) == 0 {
+		return []string{`{}`}
+	}
+	queries := make([]string, 0, len(alternatives))
+	for _, selectors := range alternatives {
+		if len(selectors) == 0 {
+			continue
+		}
+		queries = append(queries, "{"+strings.Join(selectors, ",")+"}")
+	}
+	if len(queries) == 0 {
+		return []string{`{}`}
+	}
+	return queries
 }
 
 func mapLogs(decoded queryRangeResponse) []observability.LogEntry {
@@ -112,7 +176,8 @@ func mapLogs(decoded queryRangeResponse) []observability.LogEntry {
 			entries = append(entries, observability.LogEntry{
 				Timestamp: time.Unix(0, nanos),
 				Namespace: stream.Stream["namespace"],
-				Workload:  firstNonEmpty(stream.Stream["workload"], stream.Stream["pod"], stream.Stream["app"]),
+				Workload:  firstNonEmpty(stream.Stream["workload"], stream.Stream["pod"], stream.Stream["app_kubernetes_io_name"], stream.Stream["app"], stream.Stream["container"]),
+				TraceID:   firstNonEmpty(stream.Stream["trace_id"], stream.Stream["traceID"], stream.Stream["traceid"]),
 				Message:   value[1],
 			})
 		}
@@ -122,7 +187,13 @@ func mapLogs(decoded queryRangeResponse) []observability.LogEntry {
 }
 
 func escapeLabelValue(value string) string {
+	value = strings.ReplaceAll(value, `\`, `\\`)
 	return strings.ReplaceAll(value, `"`, `\"`)
+}
+
+func escapeRegexValue(value string) string {
+	replacer := strings.NewReplacer(`\`, `\\`, `.`, `\.`, `+`, `\+`, `*`, `\*`, `?`, `\?`, `(`, `\(`, `)`, `\)`, `|`, `\|`, `[`, `\[`, `]`, `\]`, `{`, `\{`, `}`, `\}`, `^`, `\^`, `$`, `\$`, `"`, `\"`)
+	return replacer.Replace(value)
 }
 
 func firstNonEmpty(values ...string) string {

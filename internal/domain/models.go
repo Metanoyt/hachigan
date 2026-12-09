@@ -1,5 +1,7 @@
 package domain
 
+import "time"
+
 type HealthStatus string
 
 const (
@@ -27,12 +29,38 @@ type ServiceRef struct {
 	Namespace string
 }
 
+// ServiceIdentity is the normalized selector shared by telemetry providers.
+type ServiceIdentity struct {
+	Namespace string
+	App       string
+	Services  []ServiceRef
+	Workloads []WorkloadRef
+}
+
+// TimeRange carries one bounded interval across metrics, logs, traces, and links.
+type TimeRange struct {
+	From time.Time
+	To   time.Time
+}
+
+func RecentRange(now time.Time, lookback time.Duration) TimeRange {
+	if lookback <= 0 {
+		lookback = time.Hour
+	}
+	to := now.UTC()
+	return TimeRange{From: to.Add(-lookback), To: to}
+}
+
 type Application struct {
 	Name      string
 	Namespace string
 	Health    HealthStatus
 	Workloads []WorkloadRef
 	Services  []ServiceRef
+}
+
+func (a Application) Identity() ServiceIdentity {
+	return ServiceIdentity{Namespace: a.Namespace, App: a.Name, Services: append([]ServiceRef(nil), a.Services...), Workloads: append([]WorkloadRef(nil), a.Workloads...)}
 }
 
 type Workload struct {

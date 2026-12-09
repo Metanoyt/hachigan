@@ -151,20 +151,20 @@ type queryResponse struct {
 }
 
 func renderQuery(template string, req observability.ApplicationRequest, capability observability.Capability) string {
-	workloadRegex := observability.WorkloadRegex(req.Workloads)
+	workloadRegex := observability.WorkloadRegex(req.Identity.Workloads)
 	if workloadRegex == "" {
-		workloadRegex = req.Name
+		workloadRegex = req.Identity.App
 	}
-	appSelector := fmt.Sprintf(`app_kubernetes_io_name="%s"`, req.Name)
-	legacySelector := fmt.Sprintf(`app="%s"`, req.Name)
+	appSelector := fmt.Sprintf(`app_kubernetes_io_name="%s"`, req.Identity.App)
+	legacySelector := fmt.Sprintf(`app="%s"`, req.Identity.App)
 	selector := appSelector + "," + legacySelector
 	if capability == observability.CapabilityErrorRate {
-		return fmt.Sprintf(template, req.Namespace, selector, req.Namespace, selector)
+		return fmt.Sprintf(template, req.Identity.Namespace, selector, req.Identity.Namespace, selector)
 	}
 	if capability == observability.CapabilityCPU || capability == observability.CapabilityMemory {
-		return fmt.Sprintf(template, req.Namespace, workloadRegex)
+		return fmt.Sprintf(template, req.Identity.Namespace, workloadRegex)
 	}
-	return fmt.Sprintf(template, req.Namespace, selector)
+	return fmt.Sprintf(template, req.Identity.Namespace, selector)
 }
 
 func requiredCapabilities() []observability.Capability {

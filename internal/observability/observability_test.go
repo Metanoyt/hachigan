@@ -29,3 +29,30 @@ func TestServiceKeepsInfrastructureAndOperationalHealthSeparate(t *testing.T) {
 		t.Fatalf("unexpected availability: %#v", s)
 	}
 }
+
+func TestDefaultHealthPolicyDerivesSignals(t *testing.T) {
+	policy := DefaultHealthPolicy()
+	tests := []struct {
+		name    string
+		metrics []MetricValue
+		want    HealthSignal
+	}{
+		{name: "empty", want: SignalUnknown},
+		{name: "unavailable", metrics: []MetricValue{{Capability: CapabilityErrorRate}}, want: SignalUnknown},
+		{name: "ok", metrics: []MetricValue{{Capability: CapabilityErrorRate, Available: true, Value: 0.001}}, want: SignalOK},
+		{name: "warning error rate", metrics: []MetricValue{{Capability: CapabilityErrorRate, Available: true, Value: policy.ErrorRateWarning}}, want: SignalWarning},
+		{name: "critical error rate", metrics: []MetricValue{{Capability: CapabilityErrorRate, Available: true, Value: policy.ErrorRateCritical}}, want: SignalCritical},
+		{name: "warning latency", metrics: []MetricValue{{Capability: CapabilityLatencyP95, Available: true, Value: policy.LatencyWarning}}, want: SignalWarning},
+		{name: "critical latency", metrics: []MetricValue{{Capability: CapabilityLatencyP95, Available: true, Value: policy.LatencyCritical}}, want: SignalCritical},
+		{name: "warning cpu", metrics: []MetricValue{{Capability: CapabilityCPU, Available: true, Value: policy.CPUWarning}}, want: SignalWarning},
+		{name: "warning memory", metrics: []MetricValue{{Capability: CapabilityMemory, Available: true, Value: policy.MemoryWarning}}, want: SignalWarning},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := policy.Derive(tt.metrics); got != tt.want {
+				t.Fatalf("Derive()=%s want=%s", got, tt.want)
+			}
+		})
+	}
+}

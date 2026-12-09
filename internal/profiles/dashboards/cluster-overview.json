@@ -1,0 +1,28 @@
+{
+  "uid": "hachigan-cluster-overview",
+  "title": "Hachigan Cluster Overview",
+  "description": "Cluster resource readiness and Prometheus target availability.",
+  "tags": ["hachigan", "kubernetes"],
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "30s",
+  "time": { "from": "now-1h", "to": "now" },
+  "panels": [
+    {
+      "id": 1,
+      "title": "Prometheus targets up",
+      "type": "stat",
+      "datasource": { "type": "prometheus", "uid": "hachigan-prometheus" },
+      "gridPos": { "h": 5, "w": 12, "x": 0, "y": 0 },
+      "targets": [{ "expr": "sum(up)", "legendFormat": "up targets", "refId": "A" }]
+    },
+    {
+      "id": 2,
+      "title": "Kubernetes pods by phase",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "hachigan-prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 0 },
+      "targets": [{ "expr": "sum by (phase) (kube_pod_status_phase)", "legendFormat": "{{phase}}", "refId": "A" }]
+    }
+  ]
+}

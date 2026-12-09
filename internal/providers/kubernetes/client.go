@@ -10,6 +10,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/tools/clientcmd"
 
@@ -19,8 +20,14 @@ import (
 
 type Client struct {
 	clientset   kubernetes.Interface
+	dynamic     dynamic.Interface
 	contextName string
 	namespaces  map[string]struct{}
+}
+
+// ContextName returns the kubeconfig context selected when the client was created.
+func (c *Client) ContextName() string {
+	return c.contextName
 }
 
 // New is the Kubernetes client constructor.
@@ -55,6 +62,10 @@ func New(cfg config.Config) (*Client, error) {
 	if err != nil {
 		return nil, fmt.Errorf("create kubernetes client: %w", err)
 	}
+	dynamicClient, err := dynamic.NewForConfig(restConfig)
+	if err != nil {
+		return nil, fmt.Errorf("create dynamic kubernetes client: %w", err)
+	}
 
 	nsFilter := make(map[string]struct{}, len(cfg.Namespaces))
 	for _, namespace := range cfg.Namespaces {
@@ -63,7 +74,7 @@ func New(cfg config.Config) (*Client, error) {
 		}
 	}
 
-	return &Client{clientset: clientset, contextName: rawConfig.CurrentContext, namespaces: nsFilter}, nil
+	return &Client{clientset: clientset, dynamic: dynamicClient, contextName: rawConfig.CurrentContext, namespaces: nsFilter}, nil
 }
 
 // ClusterSummary retrieves the general counts of active resources in the cluster.

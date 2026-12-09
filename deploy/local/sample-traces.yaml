@@ -1,0 +1,34 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: hachigan-tracegen
+  namespace: hachigan-demo
+  labels:
+    app.kubernetes.io/name: hachigan-tracegen
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: hachigan-tracegen
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: hachigan-tracegen
+    spec:
+      restartPolicy: Always
+      containers:
+        - name: telemetrygen
+          image: ghcr.io/open-telemetry/opentelemetry-collector-contrib/telemetrygen:v0.149.0
+          args:
+            - traces
+            - --otlp-endpoint
+            - hachigan-alloy.hachigan-observability.svc.cluster.local:4317
+            - --otlp-insecure
+            - --duration
+            - inf
+            - --rate
+            - "0.1"
+            - --service
+            - hachigan-tracegen
+            - --otlp-attributes
+            - service.namespace="hachigan-demo"

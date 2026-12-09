@@ -1,4 +1,3 @@
-Grafana provider placeholder for P2 observability.
+# Grafana integration
 
-No dashboard integration is implemented in P1.
-
+Grafana is an optional companion UI. The local profile provisions two Hachigan-owned dashboards with stable UIDs and Prometheus/Loki datasources. For an existing Grafana, `--provision-dashboards` updates only reserved Hachigan datasource/dashboard UIDs after confirmation; it requires configured read endpoints and `HACHIGAN_GRAFANA_TOKEN`. The service view can render dashboard and Loki Explore URLs with namespace, app, and time range. Hachigan leaves unrelated dashboards alone and remains usable without Grafana. Golden-signal panels require matching application metrics; Hachigan does not instrument workloads. See the [README](../../../README.md) for commands and [roadmap](../../../docs/roadmap.md) for pending acceptance checks.

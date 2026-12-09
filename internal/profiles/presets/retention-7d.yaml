@@ -1,0 +1,12 @@
+# Prometheus retention is independent from Loki and Tempo retention.
+apiVersion: hachigan.dev/v1alpha1
+kind: StackProfile
+metadata:
+  name: local-dev
+  version: "1.0.0"
+spec:
+  components:
+    - name: Prometheus
+      values:
+        server:
+          retention: 7d

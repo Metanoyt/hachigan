@@ -5,13 +5,17 @@ import (
 	"fmt"
 
 	"github.com/hachigan/hachigan/internal/domain"
+	"github.com/hachigan/hachigan/internal/gitops"
 	"github.com/hachigan/hachigan/internal/observability"
+	"github.com/hachigan/hachigan/internal/operations"
 	"github.com/hachigan/hachigan/internal/providers/kubernetes"
 )
 
 type Orchestrator struct {
 	provider kubernetes.Provider
 	obs      observability.Service
+	ops      operations.Service
+	gitops   gitops.Service
 }
 
 // New is the constructor for Orchestrator.
@@ -26,6 +30,14 @@ func New(provider kubernetes.Provider, services ...observability.Service) Orches
 		obs = services[0]
 	}
 	return Orchestrator{provider: provider, obs: obs}
+}
+
+func NewWithOperations(provider kubernetes.Provider, obs observability.Service, ops operations.Service) Orchestrator {
+	return Orchestrator{provider: provider, obs: obs, ops: ops}
+}
+
+func NewFull(provider kubernetes.Provider, obs observability.Service, ops operations.Service, gitopsService gitops.Service) Orchestrator {
+	return Orchestrator{provider: provider, obs: obs, ops: ops, gitops: gitopsService}
 }
 
 // Overview retrieves cluster status summary and lists unhealthy workloads.
@@ -88,6 +100,8 @@ func (o Orchestrator) ApplicationDetail(ctx context.Context, namespace, name str
 				Workloads:     filterWorkloads(workloads, app.Workloads),
 				Services:      filterServices(services, app.Services),
 				Observability: o.obs.ApplicationSnapshot(ctx, app),
+				Rollouts:      o.rolloutStatuses(ctx, app.Workloads),
+				GitOps:        o.gitops.ApplicationSnapshot(ctx, app),
 			}, nil
 		}
 	}
@@ -135,6 +149,33 @@ func (o Orchestrator) ObservabilityFromApps(ctx context.Context, apps []domain.A
 		view.Applications = append(view.Applications, ApplicationObservability{Application: app, Snapshot: o.obs.ApplicationSnapshot(ctx, app)})
 	}
 	return view
+}
+
+func (o Orchestrator) RolloutStatus(ctx context.Context, ref domain.WorkloadRef) (operations.RolloutStatus, error) {
+	return o.ops.RolloutStatus(ctx, ref)
+}
+
+func (o Orchestrator) RolloutRestart(ctx context.Context, ref domain.WorkloadRef) (operations.Result, error) {
+	return o.ops.RolloutRestart(ctx, ref)
+}
+
+func (o Orchestrator) Scale(ctx context.Context, ref domain.WorkloadRef, replicas int) (operations.Result, error) {
+	return o.ops.Scale(ctx, ref, replicas)
+}
+
+func (o Orchestrator) rolloutStatuses(ctx context.Context, refs []domain.WorkloadRef) []operations.RolloutStatus {
+	if !o.ops.Enabled() {
+		return nil
+	}
+	statuses := make([]operations.RolloutStatus, 0, len(refs))
+	for _, ref := range refs {
+		status, err := o.ops.RolloutStatus(ctx, ref)
+		if err != nil {
+			status = operations.RolloutStatus{Target: operations.Target{Namespace: ref.Namespace, Name: ref.Name, Kind: ref.Kind}, Message: err.Error()}
+		}
+		statuses = append(statuses, status)
+	}
+	return statuses
 }
 
 // problematicWorkloads filters out up to 5 unhealthy workloads.

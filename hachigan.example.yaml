@@ -1,0 +1,7 @@
+# Endpoints to connect to. Hachigan queries these providers but does not adopt,
+# install, upgrade, or remove resources managed outside the local-dev profile.
+observability:
+  prometheusEndpoint: http://localhost:9090
+  lokiEndpoint: http://localhost:3100
+  grafanaEndpoint: http://localhost:3000
+  tempoEndpoint: http://localhost:3200

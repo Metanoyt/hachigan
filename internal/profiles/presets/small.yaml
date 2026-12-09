@@ -1,0 +1,22 @@
+# Low-resource personal cluster. Copy into a custom override as needed.
+apiVersion: hachigan.dev/v1alpha1
+kind: StackProfile
+metadata:
+  name: local-dev
+  version: "1.0.0"
+spec:
+  components:
+    - name: Prometheus
+      values:
+        server:
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+    - name: Loki
+      values:
+        singleBinary:
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi

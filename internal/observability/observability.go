@@ -43,34 +43,58 @@ type LogEntry struct {
 	Timestamp time.Time
 	Namespace string
 	Workload  string
+	TraceID   string
 	Message   string
 }
 
+type TraceEntry struct {
+	TraceID   string
+	Service   string
+	Operation string
+	Start     time.Time
+	Duration  time.Duration
+}
+
+type MeshSignal struct {
+	Name      string
+	Value     float64
+	Unit      string
+	Available bool
+	Error     string
+}
+
+type MeshSnapshot struct {
+	Signals []MeshSignal
+	Error   string
+}
+
 type LogScope struct {
-	Namespace string
-	AppName   string
-	Workload  string
+	Identity domain.ServiceIdentity
+	Workload string
 }
 
 type ApplicationRequest struct {
-	Namespace string
-	Name      string
-	Workloads []domain.WorkloadRef
-	Services  []domain.ServiceRef
-	Lookback  time.Duration
-	Limit     int
+	Identity domain.ServiceIdentity
+	Range    domain.TimeRange
+	Lookback time.Duration
+	Limit    int
 }
 
 type Snapshot struct {
 	InfrastructureHealth domain.HealthStatus
 	OperationalHealth    HealthSignal
+	Range                domain.TimeRange
 	Metrics              []MetricValue
 	Logs                 []LogEntry
+	Traces               []TraceEntry
+	Mesh                 MeshSnapshot
 	Profile              string
 	MetricsAvailable     bool
 	LogsAvailable        bool
+	TracesAvailable      bool
 	MetricsError         string
 	LogsError            string
+	TracesError          string
 	Lookback             time.Duration
 }
 
@@ -91,18 +115,58 @@ type LogsProvider interface {
 	ApplicationLogs(ctx context.Context, scope LogScope, lookback time.Duration, limit int) ([]LogEntry, error)
 }
 
+type TracesProvider interface {
+	ApplicationTraces(ctx context.Context, identity domain.ServiceIdentity, interval domain.TimeRange, limit int) ([]TraceEntry, error)
+}
+
+type MeshProvider interface {
+	ApplicationMesh(ctx context.Context, identity domain.ServiceIdentity, interval domain.TimeRange) MeshSnapshot
+}
+
 type Service struct {
 	metrics  MetricsProvider
 	logs     LogsProvider
+	traces   TracesProvider
+	mesh     MeshProvider
 	lookback time.Duration
 	limit    int
+	policy   HealthPolicy
 }
 
-func NewService(metrics MetricsProvider, logs LogsProvider, lookback time.Duration) Service {
+type HealthPolicy struct {
+	ErrorRateWarning  float64
+	ErrorRateCritical float64
+	LatencyWarning    float64
+	LatencyCritical   float64
+	CPUWarning        float64
+	MemoryWarning     float64
+}
+
+func NewService(metrics MetricsProvider, logs LogsProvider, lookback time.Duration, providers ...any) Service {
 	if lookback <= 0 {
 		lookback = 15 * time.Minute
 	}
-	return Service{metrics: metrics, logs: logs, lookback: lookback, limit: 20}
+	s := Service{metrics: metrics, logs: logs, lookback: lookback, limit: 20, policy: DefaultHealthPolicy()}
+	for _, provider := range providers {
+		if traces, ok := provider.(TracesProvider); ok {
+			s.traces = traces
+		}
+		if mesh, ok := provider.(MeshProvider); ok {
+			s.mesh = mesh
+		}
+	}
+	return s
+}
+
+func DefaultHealthPolicy() HealthPolicy {
+	return HealthPolicy{
+		ErrorRateWarning:  0.01,
+		ErrorRateCritical: 0.05,
+		LatencyWarning:    0.5,
+		LatencyCritical:   1.5,
+		CPUWarning:        2,
+		MemoryWarning:     1024 * 1024 * 1024,
+	}
 }
 
 func (s Service) Enabled() bool {
@@ -110,8 +174,9 @@ func (s Service) Enabled() bool {
 }
 
 func (s Service) ApplicationSnapshot(ctx context.Context, app domain.Application) Snapshot {
-	req := ApplicationRequest{Namespace: app.Namespace, Name: app.Name, Workloads: app.Workloads, Services: app.Services, Lookback: s.lookback, Limit: s.limit}
-	snapshot := Snapshot{InfrastructureHealth: app.Health, OperationalHealth: SignalUnavailable, Lookback: s.lookback}
+	identity := app.Identity()
+	req := ApplicationRequest{Identity: identity, Range: domain.RecentRange(time.Now(), s.lookback), Lookback: s.lookback, Limit: s.limit}
+	snapshot := Snapshot{InfrastructureHealth: app.Health, OperationalHealth: SignalUnavailable, Range: req.Range, Lookback: s.lookback, Mesh: MeshSnapshot{Error: "Istio mesh metrics are not configured"}}
 
 	if s.metrics != nil {
 		metrics, profile, err := s.metrics.ApplicationMetrics(ctx, req)
@@ -121,12 +186,12 @@ func (s Service) ApplicationSnapshot(ctx context.Context, app domain.Application
 		} else {
 			snapshot.Metrics = metrics
 			snapshot.MetricsAvailable = true
-			snapshot.OperationalHealth = deriveOperationalHealth(metrics)
+			snapshot.OperationalHealth = s.policy.Derive(metrics)
 		}
 	}
 
 	if s.logs != nil {
-		logs, err := s.logs.ApplicationLogs(ctx, LogScope{Namespace: app.Namespace, AppName: app.Name}, s.lookback, s.limit)
+		logs, err := s.logs.ApplicationLogs(ctx, LogScope{Identity: identity}, s.lookback, s.limit)
 		if err != nil {
 			snapshot.LogsError = err.Error()
 		} else {
@@ -134,10 +199,23 @@ func (s Service) ApplicationSnapshot(ctx context.Context, app domain.Application
 			snapshot.LogsAvailable = true
 		}
 	}
+	if s.traces != nil {
+		traces, err := s.traces.ApplicationTraces(ctx, identity, req.Range, s.limit)
+		if err != nil {
+			snapshot.TracesError = err.Error()
+		} else {
+			snapshot.Traces = traces
+			snapshot.TracesAvailable = true
+		}
+	}
+	if s.mesh != nil {
+		snapshot.Mesh = s.mesh.ApplicationMesh(ctx, identity, req.Range)
+	}
 
-	if s.metrics == nil && s.logs == nil {
+	if s.metrics == nil && s.logs == nil && s.traces == nil && s.mesh == nil {
 		snapshot.MetricsError = "observability providers are not configured"
 		snapshot.LogsError = "observability providers are not configured"
+		snapshot.TracesError = "trace provider is not configured"
 	}
 	return snapshot
 }
@@ -165,7 +243,7 @@ func (s Service) Overview(ctx context.Context, apps []domain.Application) Overvi
 	return out
 }
 
-func deriveOperationalHealth(metrics []MetricValue) HealthSignal {
+func (p HealthPolicy) Derive(metrics []MetricValue) HealthSignal {
 	if len(metrics) == 0 {
 		return SignalUnknown
 	}
@@ -177,19 +255,19 @@ func deriveOperationalHealth(metrics []MetricValue) HealthSignal {
 		available = true
 		switch metric.Capability {
 		case CapabilityErrorRate:
-			if metric.Value >= 0.05 {
+			if metric.Value >= p.ErrorRateCritical {
 				return SignalCritical
 			}
 		case CapabilityLatencyP95:
-			if metric.Value >= 1.5 {
+			if metric.Value >= p.LatencyCritical {
 				return SignalCritical
 			}
 		case CapabilityCPU:
-			if metric.Value >= 2 {
+			if metric.Value >= p.CPUWarning {
 				return SignalWarning
 			}
 		case CapabilityMemory:
-			if metric.Value >= 1024*1024*1024 {
+			if metric.Value >= p.MemoryWarning {
 				return SignalWarning
 			}
 		}
@@ -203,16 +281,20 @@ func deriveOperationalHealth(metrics []MetricValue) HealthSignal {
 		}
 		switch metric.Capability {
 		case CapabilityErrorRate:
-			if metric.Value >= 0.01 {
+			if metric.Value >= p.ErrorRateWarning {
 				return SignalWarning
 			}
 		case CapabilityLatencyP95:
-			if metric.Value >= 0.5 {
+			if metric.Value >= p.LatencyWarning {
 				return SignalWarning
 			}
 		}
 	}
 	return SignalOK
+}
+
+func deriveOperationalHealth(metrics []MetricValue) HealthSignal {
+	return DefaultHealthPolicy().Derive(metrics)
 }
 
 func worseSignal(a, b HealthSignal) HealthSignal {

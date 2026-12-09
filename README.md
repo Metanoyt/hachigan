@@ -1,31 +1,28 @@
 # Hachigan
 
-Hachigan is a Go + Bubble Tea terminal console for browsing a local Kubernetes platform. The current app focuses on Kubernetes inventory and application shape: cluster overview, logical applications, application detail, and namespace/workload/service inventory.
+Hachigan is a Go + Bubble Tea tool for working with Kubernetes projects. It currently provides cluster and application inventory, workload operations, optional Prometheus metrics, Loki logs, Tempo traces, Istio mesh traffic signals, and optional ArgoCD metadata.
 
 Currently the project is a foundation release. It opens a TUI against the current kubeconfig context, derives basic applications from Kubernetes objects, and lets you browse cluster overview, applications, application details, and cluster inventory.
 
 ## What it Implements
 
-## Current Scope
+Run a read-only setup report with `go run ./cmd/hachigan --status`. It prints the active Kubernetes context, namespaces, services, and discovery/reachability for Prometheus, Loki, Alloy, Istio, Grafana, and Tempo. Only endpoints explicitly set in the YAML config are probed; the built-in localhost defaults are not treated as configured. The command does not install or modify resources.
 
-- Bubble Tea TUI with overview, applications, application detail, and cluster inventory screens
-- YAML config loading for kubeconfig override, refresh interval, and namespace filtering
-- Kubernetes provider using client-go
-- Normalized domain models for cluster summaries, applications, workloads, services, and health
-- Workload coverage for Deployments, StatefulSets, and DaemonSets
-- Application grouping by `app.kubernetes.io/name`, then `app`, then object name fallback
-- Readiness-based health derivation and app health aggregation
-- Local k3d bootstrap with demo workloads and services
+Review the initial local profile with `go run ./cmd/hachigan --plan local-dev`. Add `--with-grafana` for optional Grafana or `--with-tempo` for optional Tempo and the Alloy OTLP trace receiver. The plan lists pinned charts, namespace and cluster scope, expected resource types, local port-forward endpoints, and cleanup behavior. It is preview only; no resources are applied. See [the profile definition](internal/profiles/local-dev.yaml) for the versioned profile data.
 
-## What P1.5 Improved
+Install or remove the local profile with `go run ./cmd/hachigan --install local-dev` and `go run ./cmd/hachigan --remove local-dev`; each command shows its plan and requires typing `y`. Grafana and Tempo can be included with `--with-grafana` and `--with-tempo`. Only releases carrying Hachigan ownership labels are removed.
 
-- Centralized Kubernetes-to-domain mapping inside `internal/providers/kubernetes`
-- Kept raw Kubernetes API types out of TUI and orchestrator code
-- Made workload health rules consistent across supported workload kinds
-- Strengthened app grouping so workloads and services follow the same label precedence
-- Improved refresh behavior so existing data remains visible when a refresh fails
-- Added focused unit tests for health, grouping, workload mapping, and orchestrator transformations
-- Expanded local demo manifests to include Deployment, StatefulSet, DaemonSet, and Services
+Customize a local profile without editing Hachigan with `--profile-override path/to/override.yaml` on `--plan`, `--install`, or `--upgrade local-dev`. Start from [the override example](internal/profiles/local-dev.override.example.yaml); the profile API/name/version must match. Override maps merge recursively, while scalars and lists replace defaults. Release/chart identity, namespace, scope, endpoints, optional selection, and removal behavior are fixed by Hachigan. The [small resource preset](internal/profiles/presets/small.yaml) and [7-day metrics retention preset](internal/profiles/presets/retention-7d.yaml) can be used as override files.
+
+Upgrade only Hachigan-managed releases with `go run ./cmd/hachigan --upgrade local-dev [--profile-override path]`. It renders every selected component's server-aware diff through the Helm Diff plugin, displays all diffs, then asks for confirmation. If a release is absent or not Hachigan-owned, or the diff cannot be produced, no upgrade is applied. Accepted upgrades use Helm's atomic rollback behavior on failure. Install also uses atomic Helm changes. Run `make local-smoke` on Unix or `./scripts/local-smoke.ps1` in PowerShell for the repeatable read-only k3d acceptance sequence; the cluster must already exist and be the active context.
+
+For a connected Grafana instance, set explicit Grafana, Prometheus, and Loki endpoints in the config and provide a Grafana service-account token through `HACHIGAN_GRAFANA_TOKEN`, then run `go run ./cmd/hachigan --provision-dashboards`. Hachigan previews the exact datasource and dashboard UIDs and asks for confirmation. It creates or updates only its reserved datasource UIDs and two dashboard UIDs; URLs with embedded credentials or query tokens are rejected. Application detail shows a filtered dashboard link and a Loki Explore link with the namespace, app, and last-hour range.
+
+With the managed local profile installed, enroll a namespace with `go run ./cmd/hachigan --enable-logs-for my-namespace`, review enrollment with `--logs-scope-status`, or disable it with `--disable-logs-for my-namespace`. These commands change only the namespace label `hachigan.dev/logs-enabled=true` (removal disables it), require confirmation, and do not restart workloads. Alloy tails Kubernetes pod logs through the API; namespace enrollment does not configure application metrics or instrumentation. The local profile's Hachigan-owned Grafana dashboards are versioned in [internal/profiles/dashboards](internal/profiles/dashboards).
+
+Tempo tracing is an optional addition to the local profile: preview or install with `--with-tempo`. The Alloy OTLP receiver accepts gRPC on port 4317 and forwards spans to Tempo. Apply `deploy/local/sample-traces.yaml` to run the supplied OpenTelemetry `telemetrygen` trace workload in `hachigan-demo`; Hachigan then searches Tempo by its `service.name`. Configure `observability.tempoEndpoint` when connecting an external Tempo and run `--provision-dashboards` to add the Hachigan Tempo datasource to Grafana. This demo generates spans; Hachigan does not auto-instrument other applications.
+
+Istio is a separate opt-in sidecar profile: review `--plan istio-sidecar`, install with `--install istio-sidecar`, and remove with `--remove istio-sidecar`. Enroll/status/disable namespaces with `--enable-mesh-for`, `--mesh-scope-status`, and `--disable-mesh-for`; existing pods need a rollout restart to add or remove sidecars. Inspect Istio routing and security objects with `--mesh-inventory`. Mesh request signals are shown separately from application metrics and traces.
 
 ## Quickstart
 
@@ -57,6 +54,9 @@ refreshInterval: 30s
 namespaces:
   - default
   - hachigan-demo
+gitops:
+  argocdEndpoint: https://argocd.example.com
+  requestTimeout: 5s
 ```
 
 ```sh
@@ -80,17 +80,18 @@ make local-cluster-down
 - `1`: overview
 - `2`: applications
 - `3`: cluster inventory
+- `4`: observability
 - `up/down` or `j/k`: move selection
 - `enter`: open application detail
+- In application detail, `x`: rollout restart selected workload
+- In application detail, `+` / `-`: scale selected Deployment or StatefulSet up/down
+- In application detail, `0`: scale selected Deployment or StatefulSet to zero
+- Mutating actions require `y` confirmation; press `n` or `esc` to cancel
 - `esc` or `backspace`: return from detail
 - `r`: refresh
 - `q`: quit
 
-## Deferred to P2+
-
-Prometheus, Loki, Grafana, ArgoCD, Istio, Helm operations, traces, port-forwarding, rollout actions, and richer platform operations are intentionally deferred. Placeholder provider directories and planning notes remain in the repo so those integrations have a clear future home without entering the P1.5 scope.
-
-## Test
+## Development checks
 
 ```sh
 make test

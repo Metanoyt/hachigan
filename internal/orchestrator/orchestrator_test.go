@@ -5,6 +5,9 @@ import (
 	"testing"
 
 	"github.com/hachigan/hachigan/internal/domain"
+	"github.com/hachigan/hachigan/internal/gitops"
+	"github.com/hachigan/hachigan/internal/observability"
+	"github.com/hachigan/hachigan/internal/operations"
 	"github.com/hachigan/hachigan/internal/providers/kubernetes"
 )
 
@@ -41,6 +44,26 @@ func (f fakeProvider) Snapshot(ctx context.Context) (kubernetes.Snapshot, error)
 	return kubernetes.Snapshot{Summary: summary, Namespaces: namespaces, Workloads: workloads, Services: services, Apps: apps}, nil
 }
 
+type fakeOperationsProvider struct{}
+
+func (fakeOperationsProvider) CanI(context.Context, string, string, string, string, string) (operations.AccessReview, error) {
+	return operations.AccessReview{Allowed: true}, nil
+}
+
+func (fakeOperationsProvider) RolloutStatus(_ context.Context, target operations.Target) (operations.RolloutStatus, error) {
+	return operations.RolloutStatus{Target: target, Desired: 2, Updated: 2, Ready: 2, Complete: true, Message: "rollout complete"}, nil
+}
+
+func (fakeOperationsProvider) RolloutRestart(context.Context, operations.Target) error { return nil }
+
+func (fakeOperationsProvider) Scale(context.Context, operations.Target, int) error { return nil }
+
+type fakeGitOpsProvider struct{}
+
+func (fakeGitOpsProvider) Applications(context.Context) ([]gitops.Application, error) {
+	return []gitops.Application{{Name: "api", DestinationNS: "default", Sync: gitops.SyncSynced, Health: gitops.HealthHealthy}}, nil
+}
+
 func TestOverviewIncludesProblematicWorkloads(t *testing.T) {
 	view, err := New(fakeProvider{}).Overview(context.Background())
 	if err != nil {
@@ -58,5 +81,27 @@ func TestApplicationDetailFiltersRefs(t *testing.T) {
 	}
 	if len(view.Workloads) != 1 || len(view.Services) != 1 {
 		t.Fatalf("unexpected detail view: %#v", view)
+	}
+}
+
+func TestApplicationDetailIncludesRolloutStatusesWhenOperationsConfigured(t *testing.T) {
+	orch := NewWithOperations(fakeProvider{}, observability.Service{}, operations.NewService(fakeOperationsProvider{}))
+	view, err := orch.ApplicationDetail(context.Background(), "default", "api")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(view.Rollouts) != 1 || !view.Rollouts[0].Complete || view.Rollouts[0].Target.Name != "api" {
+		t.Fatalf("rollouts=%#v", view.Rollouts)
+	}
+}
+
+func TestApplicationDetailIncludesGitOpsSnapshotWhenConfigured(t *testing.T) {
+	orch := NewFull(fakeProvider{}, observability.Service{}, operations.Service{}, gitops.NewService(fakeGitOpsProvider{}))
+	view, err := orch.ApplicationDetail(context.Background(), "default", "api")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(view.GitOps.Applications) != 1 || view.GitOps.Applications[0].Name != "api" {
+		t.Fatalf("gitops=%#v", view.GitOps)
 	}
 }

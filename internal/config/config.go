@@ -11,10 +11,15 @@ import (
 )
 
 type Config struct {
-	Kubeconfig      string              `yaml:"kubeconfig"`
-	RefreshInterval time.Duration       `yaml:"-"`
-	Namespaces      []string            `yaml:"namespaces"`
-	Observability   ObservabilityConfig `yaml:"observability"`
+	Kubeconfig           string              `yaml:"kubeconfig"`
+	RefreshInterval      time.Duration       `yaml:"-"`
+	Namespaces           []string            `yaml:"namespaces"`
+	Observability        ObservabilityConfig `yaml:"observability"`
+	GitOps               GitOpsConfig        `yaml:"gitops"`
+	PrometheusConfigured bool                `yaml:"-"`
+	LokiConfigured       bool                `yaml:"-"`
+	GrafanaConfigured    bool                `yaml:"-"`
+	TempoConfigured      bool                `yaml:"-"`
 
 	RefreshIntervalRaw string `yaml:"refreshInterval"`
 }
@@ -22,6 +27,8 @@ type Config struct {
 type ObservabilityConfig struct {
 	PrometheusEndpoint string        `yaml:"prometheusEndpoint"`
 	LokiEndpoint       string        `yaml:"lokiEndpoint"`
+	GrafanaEndpoint    string        `yaml:"grafanaEndpoint"`
+	TempoEndpoint      string        `yaml:"tempoEndpoint"`
 	RefreshInterval    time.Duration `yaml:"-"`
 	RequestTimeout     time.Duration `yaml:"-"`
 	LogLookback        time.Duration `yaml:"-"`
@@ -29,6 +36,14 @@ type ObservabilityConfig struct {
 	RefreshIntervalRaw string `yaml:"refreshInterval"`
 	RequestTimeoutRaw  string `yaml:"requestTimeout"`
 	LogLookbackRaw     string `yaml:"logLookback"`
+}
+
+type GitOpsConfig struct {
+	ArgoCDEndpoint string        `yaml:"argocdEndpoint"`
+	ArgoCDToken    string        `yaml:"argocdToken"`
+	RequestTimeout time.Duration `yaml:"-"`
+
+	RequestTimeoutRaw string `yaml:"requestTimeout"`
 }
 
 func Default() Config {
@@ -40,6 +55,9 @@ func Default() Config {
 			RefreshInterval:    30 * time.Second,
 			RequestTimeout:     5 * time.Second,
 			LogLookback:        15 * time.Minute,
+		},
+		GitOps: GitOpsConfig{
+			RequestTimeout: 5 * time.Second,
 		},
 	}
 }
@@ -60,6 +78,21 @@ func Load(path string) (Config, error) {
 	if err := yaml.Unmarshal(data, &cfg); err != nil {
 		return Config{}, err
 	}
+	var endpointPresence struct {
+		Observability struct {
+			PrometheusEndpoint *string `yaml:"prometheusEndpoint"`
+			LokiEndpoint       *string `yaml:"lokiEndpoint"`
+			GrafanaEndpoint    *string `yaml:"grafanaEndpoint"`
+			TempoEndpoint      *string `yaml:"tempoEndpoint"`
+		} `yaml:"observability"`
+	}
+	if err := yaml.Unmarshal(data, &endpointPresence); err != nil {
+		return Config{}, err
+	}
+	cfg.PrometheusConfigured = endpointPresence.Observability.PrometheusEndpoint != nil && *endpointPresence.Observability.PrometheusEndpoint != ""
+	cfg.LokiConfigured = endpointPresence.Observability.LokiEndpoint != nil && *endpointPresence.Observability.LokiEndpoint != ""
+	cfg.GrafanaConfigured = endpointPresence.Observability.GrafanaEndpoint != nil && *endpointPresence.Observability.GrafanaEndpoint != ""
+	cfg.TempoConfigured = endpointPresence.Observability.TempoEndpoint != nil && *endpointPresence.Observability.TempoEndpoint != ""
 	if err := parseDurations(&cfg); err != nil {
 		return Config{}, err
 	}
@@ -80,6 +113,12 @@ func Load(path string) (Config, error) {
 	}
 	if cfg.Observability.LokiEndpoint == "" {
 		cfg.Observability.LokiEndpoint = Default().Observability.LokiEndpoint
+	}
+	if cfg.GitOps.RequestTimeout == 0 {
+		cfg.GitOps.RequestTimeout = Default().GitOps.RequestTimeout
+	}
+	if cfg.GitOps.ArgoCDToken == "" {
+		cfg.GitOps.ArgoCDToken = os.Getenv("HACHIGAN_ARGOCD_TOKEN")
 	}
 	if strings.HasPrefix(cfg.Kubeconfig, "~/") || strings.HasPrefix(cfg.Kubeconfig, `~\`) {
 		home, err := os.UserHomeDir()
@@ -119,6 +158,13 @@ func parseDurations(cfg *Config) error {
 			return err
 		}
 		cfg.Observability.LogLookback = duration
+	}
+	if cfg.GitOps.RequestTimeoutRaw != "" {
+		duration, err := time.ParseDuration(cfg.GitOps.RequestTimeoutRaw)
+		if err != nil {
+			return err
+		}
+		cfg.GitOps.RequestTimeout = duration
 	}
 	return nil
 }

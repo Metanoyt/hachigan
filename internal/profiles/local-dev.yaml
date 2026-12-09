@@ -1,0 +1,212 @@
+apiVersion: hachigan.dev/v1alpha1
+kind: StackProfile
+metadata:
+  name: local-dev
+  version: "1.0.0"
+spec:
+  namespace: hachigan-observability
+  components:
+    - name: Prometheus
+      release: hachigan-prometheus
+      chart: prometheus-community/prometheus
+      repository: https://prometheus-community.github.io/helm-charts
+      version: "29.47.2"
+      scope: Cluster-wide Kubernetes discovery; resources are installed in hachigan-observability.
+      resources:
+        - Prometheus server Deployment, Service, ConfigMap, and ServiceAccount/RBAC
+        - kube-state-metrics Deployment and Service
+        - node-exporter DaemonSet and Service
+      settings:
+        - Alertmanager and Pushgateway disabled for this local profile.
+        - Prometheus persistent volume disabled; restarts discard retained metrics.
+      values:
+        alertmanager:
+          enabled: false
+        pushgateway:
+          enabled: false
+        server:
+          persistentVolume:
+            enabled: false
+      service: hachigan-prometheus-server
+      servicePort: 80
+      localPort: 9090
+      endpoint: http://localhost:9090
+      removal: Remove the Hachigan-managed release resources; no persistent metrics volume is kept.
+    - name: Loki
+      release: hachigan-loki
+      chart: grafana-community/loki
+      repository: https://grafana-community.github.io/helm-charts
+      version: "21.2.3"
+      scope: Single-replica monolithic log backend in hachigan-observability.
+      resources:
+        - Loki StatefulSet, Service, ConfigMap, and ServiceAccount
+      settings:
+        - Monolithic single replica, local filesystem storage, and no external object storage.
+        - Gateway and Loki canary disabled; access the Loki service directly on port 3100. The chart's canary-dependent Helm test is disabled.
+        - Persistent volume disabled; Loki data is disposable with the local profile.
+      values:
+        deploymentMode: Monolithic
+        loki:
+          auth_enabled: false
+          useTestSchema: true
+          commonConfig:
+            replication_factor: 1
+          storage:
+            type: filesystem
+        singleBinary:
+          replicas: 1
+          persistence:
+            enabled: false
+        read:
+          replicas: 0
+        write:
+          replicas: 0
+        backend:
+          replicas: 0
+        gateway:
+          enabled: false
+        lokiCanary:
+          enabled: false
+        test:
+          enabled: false
+      service: hachigan-loki
+      servicePort: 3100
+      localPort: 3100
+      endpoint: http://localhost:3100
+      removal: Remove the Hachigan-managed release resources and local data.
+    - name: Alloy
+      release: hachigan-alloy
+      chart: grafana/alloy
+      repository: https://grafana.github.io/helm-charts
+      version: "1.15.0"
+      scope: Single Deployment with cluster read access; tails logs only from namespaces labeled hachigan.dev/logs-enabled=true.
+      resources:
+        - Alloy Deployment, Service, ConfigMap, ServiceAccount, ClusterRole, and ClusterRoleBinding
+      settings:
+        - Kubernetes API log collection; no host log mounts or privileged containers.
+        - Installs one Alloy replica to avoid duplicate cluster-wide watches and log ingestion.
+        - No namespaces are enrolled by installing the profile alone; namespace label changes do not restart workloads.
+      values:
+        controller:
+          type: deployment
+          replicas: 1
+        crds:
+          create: false
+        alloy:
+          configMap:
+            content: |
+              discovery.kubernetes "pods" {
+                role = "pod"
+                attach_metadata {
+                  namespace = true
+                }
+              }
+
+              discovery.relabel "enrolled_pods" {
+                targets = discovery.kubernetes.pods.targets
+
+                rule {
+                  source_labels = ["__meta_kubernetes_namespace_label_hachigan_dev_logs_enabled"]
+                  regex         = "true"
+                  action        = "keep"
+                }
+                rule {
+                  source_labels = ["__meta_kubernetes_namespace"]
+                  target_label  = "namespace"
+                }
+                rule {
+                  source_labels = ["__meta_kubernetes_pod_name"]
+                  target_label  = "pod"
+                }
+                rule {
+                  source_labels = ["__meta_kubernetes_pod_container_name"]
+                  target_label  = "container"
+                }
+                rule {
+                  source_labels = ["__meta_kubernetes_pod_label_app_kubernetes_io_name"]
+                  target_label  = "app"
+                }
+              }
+
+              loki.source.kubernetes "enrolled_pods" {
+                targets    = discovery.relabel.enrolled_pods.output
+                forward_to = [loki.write.local.receiver]
+              }
+
+              loki.write "local" {
+                endpoint {
+                  url = "http://hachigan-loki.hachigan-observability.svc.cluster.local:3100/loki/api/v1/push"
+                }
+              }
+      removal: Remove the Hachigan-managed release resources; preserve namespace enrollment intent for explicit cleanup.
+    - name: Tempo
+      optional: true
+      release: hachigan-tempo
+      chart: grafana-community/tempo
+      repository: https://grafana-community.github.io/helm-charts
+      version: "3.2.1"
+      scope: Optional single-binary trace backend in hachigan-observability.
+      resources:
+        - Tempo StatefulSet, Service, ConfigMap, and ServiceAccount
+      settings:
+        - Local filesystem storage with 24-hour retention; data is disposable.
+        - OTLP/gRPC and OTLP/HTTP receivers are enabled for the in-cluster Alloy collector.
+      values:
+        replicas: 1
+        persistence:
+          enabled: false
+        tempo:
+          retention: 24h
+          storage:
+            trace:
+              backend: local
+              local:
+                path: /var/tempo/traces
+              wal:
+                path: /var/tempo/wal
+          receivers:
+            otlp:
+              protocols:
+                grpc:
+                  endpoint: 0.0.0.0:4317
+                http:
+                  endpoint: 0.0.0.0:4318
+      service: hachigan-tempo
+      servicePort: 3200
+      localPort: 3200
+      endpoint: http://localhost:3200
+      removal: Remove only the optional Hachigan-managed Tempo release and local trace data.
+    - name: Grafana
+      optional: true
+      release: hachigan-grafana
+      chart: grafana-community/grafana
+      repository: https://grafana-community.github.io/helm-charts
+      version: "14.4.0"
+      scope: Optional single Grafana instance in hachigan-observability.
+      resources:
+        - Grafana Deployment, Service, ConfigMap, and ServiceAccount
+      settings:
+        - Grafana persistent volume disabled in the local profile.
+      values:
+        persistence:
+          enabled: false
+        datasources:
+          datasources.yaml:
+            apiVersion: 1
+            datasources:
+              - name: Prometheus
+                uid: hachigan-prometheus
+                type: prometheus
+                access: proxy
+                url: http://hachigan-prometheus-server.hachigan-observability.svc.cluster.local
+                isDefault: true
+              - name: Loki
+                uid: hachigan-loki
+                type: loki
+                access: proxy
+                url: http://hachigan-loki.hachigan-observability.svc.cluster.local:3100
+      service: hachigan-grafana
+      servicePort: 80
+      localPort: 3000
+      endpoint: http://localhost:3000
+      removal: Remove only the optional Hachigan-managed Grafana release.

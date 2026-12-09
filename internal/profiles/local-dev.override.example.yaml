@@ -1,0 +1,22 @@
+# Copy this file and pass it with --profile-override. The profile apiVersion,
+# name, and version must match the embedded profile. Map values merge
+# recursively; scalar/list values replace the embedded value. Component names
+# may set only `version` and `values`; chart identity, managed namespace, scope,
+# endpoints, optional selection, and removal behavior remain Hachigan-owned.
+apiVersion: hachigan.dev/v1alpha1
+kind: StackProfile
+metadata:
+  name: local-dev
+  version: "1.0.0"
+spec:
+  components:
+    - name: Prometheus
+      values:
+        server:
+          retention: 7d
+          persistentVolume:
+            enabled: false
+        resources:
+          requests:
+            cpu: 200m
+            memory: 512Mi

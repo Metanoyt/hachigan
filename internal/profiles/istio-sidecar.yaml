@@ -1,0 +1,39 @@
+apiVersion: hachigan.dev/v1alpha1
+kind: StackProfile
+metadata:
+  name: istio-sidecar
+  version: "1.0.0"
+spec:
+  namespace: istio-system
+  components:
+    - name: Istio base CRDs
+      release: hachigan-istio-base
+      chart: base
+      repository: https://blob.istio.io/istio-release/charts
+      version: "1.32.0"
+      scope: Cluster-wide Istio CRDs and shared RBAC installed from the Hachigan-managed istio-system profile namespace.
+      resources:
+        - Istio custom resource definitions
+        - ClusterRoles and ClusterRoleBindings required by Istio
+      settings:
+        - Cluster-wide API extensions remain after Helm removal unless explicitly deleted.
+      values: {}
+      removal: Remove the Hachigan-owned Helm release; preserve shared CRDs unless the user removes them manually.
+    - name: Istio sidecar control plane
+      release: hachigan-istiod
+      chart: istiod
+      repository: https://blob.istio.io/istio-release/charts
+      version: "1.32.0"
+      scope: Istiod control plane for opt-in namespace sidecar injection.
+      resources:
+        - Istiod Deployment and Service
+        - Mutating and validating admission webhooks
+      settings:
+        - Sidecar injection is enabled only for namespaces explicitly labeled by Hachigan.
+        - Existing pods need a rollout restart after enrollment to receive sidecars.
+        - No ingress gateway or ambient ztunnel/CNI components are installed.
+      values:
+        global:
+          meshConfig:
+            enablePrometheusMerge: true
+      removal: Remove the Hachigan-owned control-plane release; disable namespace labels separately to roll workloads back.

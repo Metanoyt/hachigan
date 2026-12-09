@@ -2,27 +2,30 @@ package prometheus
 
 import (
 	"context"
-	"github.com/hachigan/hachigan/internal/observability"
+	"io"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/hachigan/hachigan/internal/domain"
+	"github.com/hachigan/hachigan/internal/observability"
 )
 
+type testTransport func(*http.Request) (*http.Response, error)
+
+func (f testTransport) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
+
 func TestApplicationMetricsMapsValuesAndSelectsProfile(t *testing.T) {
-	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	c := New("http://prom.example", time.Second)
+	c.http = &http.Client{Transport: testTransport(func(r *http.Request) (*http.Response, error) {
 		q := r.URL.Query().Get("query")
 		if strings.Contains(q, "http_requests_total") {
-			http.Error(w, "missing", http.StatusNotFound)
-			return
+			return &http.Response{StatusCode: http.StatusNotFound, Body: io.NopCloser(strings.NewReader("missing")), Header: make(http.Header), Request: r}, nil
 		}
-		w.Header().Set("Content-Type", "application/json")
-		w.Write([]byte(`{"status":"success","data":{"resultType":"vector","result":[{"value":["1","2.5"]}]}}`))
-	}))
-	defer s.Close()
-	c := New(s.URL, time.Second)
-	metrics, profile, err := c.ApplicationMetrics(context.Background(), observability.ApplicationRequest{Namespace: "demo", Name: "api"})
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"status":"success","data":{"resultType":"vector","result":[{"value":["1","2.5"]}]}}`)), Header: make(http.Header), Request: r}, nil
+	})}
+	metrics, profile, err := c.ApplicationMetrics(context.Background(), observability.ApplicationRequest{Identity: domain.ServiceIdentity{Namespace: "demo", App: "api"}})
 	if err != nil || profile != "kubernetes-cadvisor-only" {
 		t.Fatalf("profile=%s err=%v", profile, err)
 	}

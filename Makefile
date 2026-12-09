@@ -2,7 +2,7 @@ APP := hachigan
 LOCAL_CLUSTER := hachigan
 GOCACHE ?= $(CURDIR)/.gocache
 
-.PHONY: build run test fmt lint local-cluster-up local-cluster-down local-sample-apply
+.PHONY: build run test fmt lint local-cluster-up local-cluster-down local-sample-apply local-smoke
 
 build:
 	set GOCACHE=$(GOCACHE)&& go build -buildvcs=false -o bin/$(APP) ./cmd/hachigan
@@ -26,6 +26,14 @@ local-cluster-up:
 
 local-sample-apply:
 	kubectl apply -f deploy/local/sample-workloads.yaml
+
+# Repeatable, read-only acceptance smoke against the documented k3d target (Unix).
+local-smoke:
+	go test ./...
+	go run ./cmd/hachigan --status
+	go run ./cmd/hachigan --plan local-dev
+	go run ./cmd/hachigan --plan local-dev --with-grafana --with-tempo
+	go run ./cmd/hachigan --plan istio-sidecar
 
 local-cluster-down:
 	k3d cluster delete $(LOCAL_CLUSTER)
