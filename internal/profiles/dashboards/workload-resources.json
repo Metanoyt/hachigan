@@ -1,0 +1,59 @@
+{
+  "uid": "hachigan-workload-resources",
+  "title": "Hachigan Workload Resources",
+  "description": "CPU, memory, and network throughput from Prometheus cAdvisor metrics. Select a namespace and pod-name prefix. This measures resource use, not request latency or limit saturation.",
+  "tags": ["hachigan", "kubernetes", "resources"],
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "30s",
+  "time": { "from": "now-1h", "to": "now" },
+  "templating": {
+    "list": [
+      { "name": "namespace", "type": "textbox", "label": "Namespace", "query": "hachigan-demo", "current": { "text": "hachigan-demo", "value": "hachigan-demo" } },
+      { "name": "workload", "type": "textbox", "label": "Workload pod-name prefix", "query": "demo-api", "current": { "text": "demo-api", "value": "demo-api" } }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "CPU usage by workload (cores)",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "hachigan-prometheus" },
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 0 },
+      "targets": [
+        { "expr": "sum(rate(container_cpu_usage_seconds_total{namespace=\"$namespace\",pod=~\"$workload.*\",container!=\"\",container!=\"POD\",cpu=\"total\"}[5m]))", "legendFormat": "workload total", "refId": "A" },
+        { "expr": "sum by (pod) (rate(container_cpu_usage_seconds_total{namespace=\"$namespace\",pod=~\"$workload.*\",container!=\"\",container!=\"POD\",cpu=\"total\"}[5m]))", "legendFormat": "{{pod}}", "refId": "B" }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Memory working set by workload (bytes)",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "hachigan-prometheus" },
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 8 },
+      "targets": [
+        { "expr": "sum(container_memory_working_set_bytes{namespace=\"$namespace\",pod=~\"$workload.*\",container!=\"\",container!=\"POD\"})", "legendFormat": "workload total", "refId": "A" },
+        { "expr": "sum by (pod) (container_memory_working_set_bytes{namespace=\"$namespace\",pod=~\"$workload.*\",container!=\"\",container!=\"POD\"})", "legendFormat": "{{pod}}", "refId": "B" }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Network receive and transmit by pod (bytes/s)",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "hachigan-prometheus" },
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 16 },
+      "targets": [
+        { "expr": "sum by (pod) (rate(container_network_receive_bytes_total{namespace=\"$namespace\",pod=~\"$workload.*\"}[5m]))", "legendFormat": "{{pod}} receive", "refId": "A" },
+        { "expr": "sum by (pod) (rate(container_network_transmit_bytes_total{namespace=\"$namespace\",pod=~\"$workload.*\"}[5m]))", "legendFormat": "{{pod}} transmit", "refId": "B" }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "About these resource signals",
+      "type": "text",
+      "datasource": { "type": "prometheus", "uid": "hachigan-prometheus" },
+      "gridPos": { "h": 5, "w": 24, "x": 0, "y": 24 },
+      "options": { "mode": "markdown", "content": "These panels use container metrics labeled by namespace and pod. The workload field is a pod-name prefix, so a Deployment such as demo-api matches all its replica pods. CPU and memory show observed use; they do not indicate requests, limits, or saturation. Network byte counters show pod ingress/egress volume, not which peer service received the traffic." }
+    }
+  ]
+}

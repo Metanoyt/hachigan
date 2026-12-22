@@ -1,7 +1,7 @@
 {
   "uid": "hachigan-service-golden-signals",
   "title": "Hachigan Service Golden Signals",
-  "description": "Starter panels for workloads that expose request metrics with namespace and app labels (app is the Hachigan application identity).",
+  "description": "HTTP request rate, 5xx ratio, and latency for instrumented applications. Requires Prometheus series with namespace/app labels; Hachigan does not instrument workloads.",
   "tags": ["hachigan", "service"],
   "schemaVersion": 39,
   "version": 1,
@@ -9,8 +9,8 @@
   "time": { "from": "now-1h", "to": "now" },
   "templating": {
     "list": [
-      { "name": "namespace", "type": "textbox", "label": "Namespace", "query": "default", "current": { "text": "default", "value": "default" } },
-      { "name": "app", "type": "textbox", "label": "Application", "query": "", "current": { "text": "", "value": "" } }
+      { "name": "namespace", "type": "textbox", "label": "Namespace", "query": "hachigan-demo", "current": { "text": "hachigan-demo", "value": "hachigan-demo" } },
+      { "name": "app", "type": "textbox", "label": "Application", "query": "demo", "current": { "text": "demo", "value": "demo" } }
     ]
   },
   "panels": [
@@ -37,6 +37,14 @@
       "datasource": { "type": "prometheus", "uid": "hachigan-prometheus" },
       "gridPos": { "h": 8, "w": 24, "x": 0, "y": 8 },
       "targets": [{ "expr": "histogram_quantile(0.95, sum by (le) (rate(http_request_duration_seconds_bucket{namespace=\"$namespace\",app=\"$app\"}[5m])))", "legendFormat": "p95", "refId": "A" }]
+    },
+    {
+      "id": 4,
+      "title": "Metric requirements",
+      "type": "text",
+      "datasource": { "type": "prometheus", "uid": "hachigan-prometheus" },
+      "gridPos": { "h": 5, "w": 24, "x": 0, "y": 16 },
+      "options": { "mode": "markdown", "content": "These panels need http_requests_total and http_request_duration_seconds_bucket scraped with namespace and app labels. The bundled Nginx demo does not expose these metrics, so empty panels are expected until the application is instrumented and scraped. Hachigan does not add instrumentation." }
     }
   ]
 }

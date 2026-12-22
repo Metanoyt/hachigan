@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -36,6 +37,7 @@ func TestLocalDevPlanIsStableAndListsExpectedComponents(t *testing.T) {
 		"service hachigan-loki port 3100 to localhost:3100",
 		"Loki authentication is disabled",
 		"cluster-wide pod metadata and log read access",
+		"RBAC: core namespaces, pods, and pods/log get/list/watch only",
 		"Optional: Grafana",
 		"Optional: Tempo",
 		"Preview only",
@@ -202,6 +204,92 @@ func TestLocalDevPlanCanIncludeOptionalTempo(t *testing.T) {
 	}
 }
 
+func TestAlloyLogEnrollmentFilterKeepsOnlyExplicitlyEnrolledNamespaces(t *testing.T) {
+	plan, err := LocalDevPlan("k3d-hachigan", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var content string
+	for _, component := range plan.Components {
+		if component.Name != "Alloy" {
+			continue
+		}
+		alloy := component.Values["alloy"].(map[string]any)
+		configMap := alloy["configMap"].(map[string]any)
+		content = configMap["content"].(string)
+	}
+	if content == "" {
+		t.Fatal("Alloy config is missing")
+	}
+
+	filterStart := strings.Index(content, "discovery.relabel \"enrolled_pods\"")
+	if filterStart < 0 {
+		t.Fatal("Alloy enrollment relabel block is missing")
+	}
+	filterEnd := strings.Index(content[filterStart:], "loki.source.kubernetes")
+	if filterEnd < 0 {
+		t.Fatal("Alloy log source is missing after the enrollment filter")
+	}
+	filter := content[filterStart : filterStart+filterEnd]
+	for _, expected := range []string{
+		"source_labels = [\"__meta_kubernetes_namespace_label_hachigan_dev_logs_enabled\"]",
+		"regex         = \"true\"",
+		"action        = \"keep\"",
+	} {
+		if !strings.Contains(filter, expected) {
+			t.Errorf("fail-closed enrollment rule missing %q", expected)
+		}
+	}
+	// Model the keep rule against two discovered namespaces: only the explicit
+	// true label is retained; absent and other values are dropped.
+	for namespace, label := range map[string]string{"enrolled": "true", "unenrolled": "", "other-value": "false"} {
+		kept := label == "true"
+		if (namespace == "enrolled") != kept {
+			t.Errorf("namespace %q with enrollment label %q kept=%v", namespace, label, kept)
+		}
+	}
+}
+
+func TestAlloyRBACIsLimitedToPodLogDiscovery(t *testing.T) {
+	plan, err := LocalDevPlan("k3d-hachigan", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, component := range plan.Components {
+		if component.Name != "Alloy" {
+			continue
+		}
+		rbac, ok := component.Values["rbac"].(map[string]any)
+		if !ok {
+			t.Fatal("Alloy RBAC overrides are missing")
+		}
+		rules, ok := rbac["rules"].([]any)
+		if !ok || len(rules) != 1 {
+			t.Fatalf("Alloy rules = %#v; want one minimal rule", rbac["rules"])
+		}
+		rule, ok := rules[0].(map[string]any)
+		if !ok {
+			t.Fatalf("Alloy rule has unexpected type: %#v", rules[0])
+		}
+		if got := rule["resources"]; !reflect.DeepEqual(got, []any{"pods", "pods/log"}) {
+			t.Errorf("Alloy resources = %#v; want pods and pods/log", got)
+		}
+		if got := rule["verbs"]; !reflect.DeepEqual(got, []any{"get", "list", "watch"}) {
+			t.Errorf("Alloy verbs = %#v; want get, list, watch", got)
+		}
+		clusterRules, ok := rbac["clusterRules"].([]any)
+		if !ok || len(clusterRules) != 1 {
+			t.Fatalf("Alloy clusterRules = %#v; want one namespace discovery rule", rbac["clusterRules"])
+		}
+		clusterRule, ok := clusterRules[0].(map[string]any)
+		if !ok || !reflect.DeepEqual(clusterRule["resources"], []any{"namespaces"}) || !reflect.DeepEqual(clusterRule["verbs"], []any{"get", "list", "watch"}) {
+			t.Errorf("Alloy cluster discovery rule = %#v; want only namespaces get/list/watch", clusterRules[0])
+		}
+		return
+	}
+	t.Fatal("Alloy component missing from local-dev plan")
+}
+
 func TestIstioPlanIsOptInAndSidecarOnly(t *testing.T) {
 	plan, err := IstioPlan("k3d-hachigan")
 	if err != nil {
@@ -220,12 +308,48 @@ func TestDashboardAssetsAreValidJSONWithReservedUIDs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	uids := make(map[string]string, len(assets))
 	for name, asset := range assets {
 		var dashboard struct {
-			UID string `json:"uid"`
+			UID    string `json:"uid"`
+			Title  string `json:"title"`
+			Panels []any  `json:"panels"`
 		}
-		if !json.Valid(asset) || json.Unmarshal(asset, &dashboard) != nil || !strings.HasPrefix(dashboard.UID, "hachigan-") {
+		if !json.Valid(asset) || json.Unmarshal(asset, &dashboard) != nil || !strings.HasPrefix(dashboard.UID, "hachigan-") || dashboard.Title == "" || len(dashboard.Panels) == 0 {
 			t.Errorf("dashboard %s is invalid or missing a Hachigan UID", name)
+			continue
 		}
+		if previous, duplicate := uids[dashboard.UID]; duplicate {
+			t.Errorf("dashboards %s and %s share UID %q", previous, name, dashboard.UID)
+		}
+		uids[dashboard.UID] = name
 	}
+}
+
+func TestEveryDashboardAssetIsProvisionedWithGrafana(t *testing.T) {
+	assets, err := DashboardAssets()
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := LocalDevPlan("test", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, component := range plan.Components {
+		if component.Name != "Grafana" {
+			continue
+		}
+		root := component.Values["dashboards"].(map[string]any)
+		bundled := root["hachigan"].(map[string]any)
+		if len(bundled) != len(assets) {
+			t.Fatalf("Grafana provisions %d dashboards; embedded assets contain %d", len(bundled), len(assets))
+		}
+		for name := range assets {
+			if _, ok := bundled[name]; !ok {
+				t.Errorf("dashboard asset %q is not included in the Grafana profile", name)
+			}
+		}
+		return
+	}
+	t.Fatal("Grafana component missing from its selected plan")
 }

@@ -277,11 +277,11 @@ func addDashboardAssets(component *Component) error {
 	}}
 	component.Values["dashboardProviders"] = providers
 	dashboards := map[string]any{}
-	for _, asset := range []string{"cluster-overview", "service-golden-signals"} {
-		data, err := dashboardAssets.ReadFile("dashboards/" + asset + ".json")
-		if err != nil {
-			return fmt.Errorf("read Grafana dashboard %s: %w", asset, err)
-		}
+	assets, err := DashboardAssets()
+	if err != nil {
+		return err
+	}
+	for asset, data := range assets {
 		dashboards[asset] = map[string]any{"json": string(data)}
 	}
 	component.Values["dashboards"] = map[string]any{"hachigan": dashboards}
@@ -291,13 +291,24 @@ func addDashboardAssets(component *Component) error {
 // DashboardAssets returns the maintained dashboard JSON keyed by its filename
 // without the extension. The returned byte slices are copies owned by callers.
 func DashboardAssets() (map[string][]byte, error) {
-	assets := make(map[string][]byte, 2)
-	for _, name := range []string{"cluster-overview", "service-golden-signals"} {
-		data, err := dashboardAssets.ReadFile("dashboards/" + name + ".json")
-		if err != nil {
-			return nil, fmt.Errorf("read Grafana dashboard %s: %w", name, err)
+	entries, err := dashboardAssets.ReadDir("dashboards")
+	if err != nil {
+		return nil, fmt.Errorf("list Grafana dashboards: %w", err)
+	}
+	assets := make(map[string][]byte, len(entries))
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
+			continue
 		}
+		data, err := dashboardAssets.ReadFile("dashboards/" + entry.Name())
+		if err != nil {
+			return nil, fmt.Errorf("read Grafana dashboard %s: %w", entry.Name(), err)
+		}
+		name := strings.TrimSuffix(entry.Name(), ".json")
 		assets[name] = append([]byte(nil), data...)
+	}
+	if len(assets) == 0 {
+		return nil, fmt.Errorf("no Grafana dashboard assets are embedded")
 	}
 	return assets, nil
 }

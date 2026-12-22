@@ -1,0 +1,46 @@
+{
+  "uid": "hachigan-service-traffic",
+  "title": "Hachigan Service Traffic",
+  "description": "Istio request rate, p95 request duration, errors, and source-to-destination workload traffic. Requires Istio sidecars and Prometheus scraping Istio metrics.",
+  "tags": ["hachigan", "istio", "traffic", "latency"],
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "30s",
+  "time": { "from": "now-1h", "to": "now" },
+  "templating": { "list": [
+    { "name": "namespace", "type": "textbox", "label": "Destination namespace", "query": "hachigan-demo", "current": { "text": "hachigan-demo", "value": "hachigan-demo" } }
+  ]},
+  "panels": [
+    {
+      "id": 1, "title": "Request rate by source and destination", "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "hachigan-prometheus" },
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 0 },
+      "targets": [{ "expr": "sum by (source_workload, destination_workload) (rate(istio_requests_total{reporter=\"source\",destination_service_namespace=~\"$namespace\"}[5m]))", "legendFormat": "{{source_workload}} → {{destination_workload}}", "refId": "A" }]
+    },
+    {
+      "id": 2, "title": "p95 request duration by destination (ms)", "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "hachigan-prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 8 },
+      "targets": [{ "expr": "histogram_quantile(0.95, sum by (le, destination_workload) (rate(istio_request_duration_milliseconds_bucket{reporter=\"source\",destination_service_namespace=~\"$namespace\"}[5m])))", "legendFormat": "{{destination_workload}} p95", "refId": "A" }]
+    },
+    {
+      "id": 3, "title": "5xx request rate by destination", "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "hachigan-prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 8 },
+      "targets": [{ "expr": "sum by (destination_workload) (rate(istio_requests_total{reporter=\"source\",destination_service_namespace=~\"$namespace\",response_code=~\"5..\"}[5m]))", "legendFormat": "{{destination_workload}}", "refId": "A" }]
+    },
+    {
+      "id": 4, "title": "Service-to-service request matrix", "type": "table",
+      "datasource": { "type": "prometheus", "uid": "hachigan-prometheus" },
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 16 },
+      "targets": [{ "expr": "sum by (source_workload, destination_workload) (rate(istio_requests_total{reporter=\"source\",destination_service_namespace=~\"$namespace\"}[5m]))", "format": "table", "instant": true, "refId": "A" }],
+      "options": { "showHeader": true }, "fieldConfig": { "defaults": { "unit": "reqps" }, "overrides": [] }
+    },
+    {
+      "id": 5, "title": "About service traffic data", "type": "text",
+      "datasource": { "type": "prometheus", "uid": "hachigan-prometheus" },
+      "gridPos": { "h": 5, "w": 24, "x": 0, "y": 24 },
+      "options": { "mode": "markdown", "content": "These panels require Istio sidecars on the communicating workloads and Prometheus scraping Istio telemetry. The default local profile does not install or enroll Istio, so empty panels are expected until mesh telemetry is available. Duration is the mesh-observed request duration, not arbitrary network latency." }
+    }
+  ]
+}

@@ -87,6 +87,7 @@ spec:
         - Alloy Deployment, Service, ConfigMap, ServiceAccount, ClusterRole, and ClusterRoleBinding
       settings:
         - Kubernetes API log collection; no host log mounts or privileged containers.
+        - "RBAC: core namespaces, pods, and pods/log get/list/watch only; pod/log access remains cluster-wide so explicit namespace enrollment can vary."
         - Installs one Alloy replica to avoid duplicate cluster-wide watches and log ingestion.
         - No namespaces are enrolled by installing the profile alone; namespace label changes do not restart workloads.
         - "Verify namespace filtering and effective RBAC before using outside the disposable local cluster."
@@ -96,6 +97,26 @@ spec:
           replicas: 1
         crds:
           create: false
+        rbac:
+          rules:
+            - apiGroups:
+                - ""
+              resources:
+                - pods
+                - pods/log
+              verbs:
+                - get
+                - list
+                - watch
+          clusterRules:
+            - apiGroups:
+                - ""
+              resources:
+                - namespaces
+              verbs:
+                - get
+                - list
+                - watch
         alloy:
           configMap:
             content: |

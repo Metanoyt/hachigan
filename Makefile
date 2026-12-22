@@ -2,7 +2,7 @@ APP := hachigan
 LOCAL_CLUSTER := hachigan
 GOCACHE ?= $(CURDIR)/.gocache
 
-.PHONY: build run test fmt lint local-deps-install local-cluster-up local-cluster-down local-sample-apply local-smoke local-benchmark
+.PHONY: build run test fmt lint local-deps-install local-cluster-up local-observability-up local-test-env-up local-cluster-down local-sample-apply local-smoke local-benchmark
 
 build:
 	set GOCACHE=$(GOCACHE)&& go build -buildvcs=false -o bin/$(APP) ./cmd/hachigan
@@ -24,6 +24,16 @@ local-deps-install:
 
 local-cluster-up:
 	powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/up-local-cluster.ps1
+
+# Install the Hachigan-managed metrics/logs stack plus optional Grafana and Tempo.
+# This is a confirmed cluster mutation and expects local-cluster-up first.
+local-observability-up:
+	go run -buildvcs=false ./cmd/hachigan --install local-dev --with-grafana --with-tempo
+
+# Bring up the disposable k3d demo and the full observability test stack.
+local-test-env-up:
+	$(MAKE) local-cluster-up
+	$(MAKE) local-observability-up
 
 local-sample-apply:
 	kubectl apply -f deploy/local/sample-workloads.yaml
